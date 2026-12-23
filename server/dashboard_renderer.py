@@ -22,7 +22,10 @@ TEXT_MUTED = 102
 TEXT_INK = 17
 BLACK = 0
 
+_FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+
 _FONT_CANDIDATES_BOLD = [
+    str(_FONTS_DIR / "DejaVuSans-Bold.ttf"),
     "C:/Windows/Fonts/segoeuib.ttf",
     "C:/Windows/Fonts/arialbd.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -30,6 +33,7 @@ _FONT_CANDIDATES_BOLD = [
 ]
 
 _FONT_CANDIDATES_REGULAR = [
+    str(_FONTS_DIR / "DejaVuSans.ttf"),
     "C:/Windows/Fonts/segoeui.ttf",
     "C:/Windows/Fonts/arial.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -45,7 +49,7 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageF
                 return ImageFont.truetype(path, size=size)
             except OSError:
                 continue
-    return ImageFont.load_default()
+    return ImageFont.load_default(size=size)
 
 
 def _draw_centered_text(

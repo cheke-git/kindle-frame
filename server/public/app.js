@@ -662,6 +662,7 @@
     try {
       const status = await api("/api/auth/status");
       if (status.protected && !status.authenticated) {
+        $("app-topbar").hidden = true;
         $("app-main").hidden = true;
         $("login-screen").hidden = false;
         $("logout-btn").hidden = true;
@@ -669,6 +670,7 @@
         return;
       }
       $("login-screen").hidden = true;
+      $("app-topbar").hidden = false;
       $("app-main").hidden = false;
       $("logout-btn").hidden = !status.protected;
       await refreshManifest();
