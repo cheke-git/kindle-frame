@@ -40,7 +40,8 @@ from .weather import WeatherService
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = BASE_DIR / "public"
-DEFAULT_DATA_DIR = Path(os.environ.get("KINDLE_FRAME_DATA_DIR", str(BASE_DIR / "data")))
+_FALLBACK_DATA_DIR = "/tmp/kindle-frame-data" if os.environ.get("VERCEL") else str(BASE_DIR / "data")
+DEFAULT_DATA_DIR = Path(os.environ.get("KINDLE_FRAME_DATA_DIR", _FALLBACK_DATA_DIR))
 
 
 class LoginRequest(BaseModel):
