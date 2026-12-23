@@ -15,7 +15,7 @@
   }
 
   async function api(url, options = {}) {
-    const res = await fetch(url, options);
+    const res = await fetch(url, { cache: "no-store", ...options });
     if (!res.ok) {
       let detail = `HTTP ${res.status}`;
       try {
@@ -274,9 +274,14 @@
         fd.append("caption", $("photo-caption").value);
         fd.append("preset", $("bulk-preset").value);
 
-        await api("/api/photos", { method: "POST", body: fd });
+        const res = await api("/api/photos", { method: "POST", body: fd });
         $("upload-form").reset();
         $("file-label").textContent = "Tap to choose photo(s) — 1 opens Crop & B&W Studio";
+        if (manifest && Array.isArray(res?.uploaded)) {
+          manifest.photos = [...(manifest.photos || []), ...res.uploaded];
+          galleryPage = Math.max(0, Math.ceil(manifest.photos.length / PHOTOS_PER_PAGE) - 1);
+          renderGallery();
+        }
         await refreshManifest();
         showToast("Photos uploaded & dithered for E-Ink");
       } catch (err) {
@@ -645,8 +650,13 @@
         fd.append("caption", $("crop-caption").value);
         fd.append("preset", cropState.preset);
 
-        await api("/api/photos", { method: "POST", body: fd });
+        const res = await api("/api/photos", { method: "POST", body: fd });
         closeCropStudio();
+        if (manifest && Array.isArray(res?.uploaded)) {
+          manifest.photos = [...(manifest.photos || []), ...res.uploaded];
+          galleryPage = Math.max(0, Math.ceil(manifest.photos.length / PHOTOS_PER_PAGE) - 1);
+          renderGallery();
+        }
         await refreshManifest();
         showToast("Cropped photo saved & dithered for E-Ink");
       } catch (err) {

@@ -19,17 +19,20 @@ from .store import _parse_iso, utc_now_iso
 
 BLOB_API_BASE = "https://blob.vercel-storage.com"
 BLOB_API_VERSION = "7"
-STATE_PATHNAME = "kindle-frame/state.json"
+STATE_PREFIX = "kindle-frame/state"
 MEDIA_PREFIX = "kindle-frame/media/"
 
 
 class VercelBlobStore:
-    """Zero-database persistent store backed by Vercel Blob (state.json + PNGs)."""
+    """Zero-database persistent store backed by Vercel Blob (versioned state.json + PNGs).
+
+    Every state write uses a unique random suffix (`x-add-random-suffix: 1`) so Vercel's
+    Blob CDN never serves a stale cached state.json, and older state snapshots are pruned.
+    """
 
     def __init__(self, token: str, timeout_seconds: float = 15.0) -> None:
         self.token = token.strip()
         self.timeout = timeout_seconds
-        self._state_url: Optional[str] = None
         self._media_urls: dict[str, str] = {}
 
     def _headers(self, extra: Optional[dict[str, str]] = None) -> dict[str, str]:
@@ -47,6 +50,7 @@ class VercelBlobStore:
         data: bytes,
         content_type: str,
         cache_max_age: int = 0,
+        random_suffix: bool = False,
     ) -> str:
         resp = requests.put(
             f"{BLOB_API_BASE}/{pathname.lstrip('/')}",
@@ -54,7 +58,7 @@ class VercelBlobStore:
             headers=self._headers(
                 {
                     "x-content-type": content_type,
-                    "x-add-random-suffix": "0",
+                    "x-add-random-suffix": "1" if random_suffix else "0",
                     "x-allow-overwrite": "1",
                     "x-cache-control-max-age": str(cache_max_age),
                 }
@@ -75,18 +79,29 @@ class VercelBlobStore:
         )
         resp.raise_for_status()
 
-    def _find_blob_url(self, pathname: str) -> Optional[str]:
+    def _list_blobs(self, prefix: str, limit: int = 50) -> list[dict[str, Any]]:
         resp = requests.get(
             BLOB_API_BASE,
-            params={"prefix": pathname, "limit": 10},
+            params={"prefix": prefix, "limit": limit},
             headers=self._headers(),
             timeout=self.timeout,
         )
         resp.raise_for_status()
-        for item in resp.json().get("blobs", []):
+        return resp.json().get("blobs", [])
+
+    def _find_blob_url(self, pathname: str) -> Optional[str]:
+        for item in self._list_blobs(pathname, limit=10):
             if item.get("pathname") == pathname:
                 return item.get("url")
         return None
+
+    def _list_state_blobs_newest_first(self) -> list[dict[str, Any]]:
+        blobs = [
+            b for b in self._list_blobs(STATE_PREFIX, limit=50)
+            if str(b.get("pathname", "")).endswith(".json")
+        ]
+        blobs.sort(key=lambda b: b.get("uploadedAt", ""), reverse=True)
+        return blobs
 
     def _default_state(self) -> dict[str, Any]:
         now = utc_now_iso()
@@ -99,17 +114,13 @@ class VercelBlobStore:
             "photos": [],
         }
 
-    def _load_state(self) -> dict[str, Any]:
-        if not self._state_url:
-            self._state_url = self._find_blob_url(STATE_PATHNAME)
+    def _load_state(self) -> tuple[dict[str, Any], list[str]]:
+        """Load the latest strongly-consistent state snapshot and return (state, existing_urls)."""
+        blobs = self._list_state_blobs_newest_first()
+        urls = [b["url"] for b in blobs if b.get("url")]
 
-        if self._state_url:
-            resp = requests.get(
-                self._state_url,
-                headers={"Cache-Control": "no-cache"},
-                params={"_t": uuid.uuid4().hex[:8]},
-                timeout=self.timeout,
-            )
+        for url in urls:
+            resp = requests.get(url, timeout=self.timeout)
             if resp.status_code == 200:
                 raw = resp.json()
                 raw["config"] = FrameConfig.model_validate(raw.get("config", {})).model_dump()
@@ -118,26 +129,35 @@ class VercelBlobStore:
                 raw.setdefault("configUpdatedAt", raw["updatedAt"])
                 raw.setdefault("notes", [])
                 raw.setdefault("photos", [])
-                return raw
+                return raw, urls
 
         state = self._default_state()
-        self._save_state(state)
-        return state
+        self._save_state(state, old_urls=[])
+        return state, []
 
-    def _save_state(self, state: dict[str, Any]) -> None:
+    def _save_state(self, state: dict[str, Any], old_urls: list[str]) -> None:
+        """Write a brand-new immutable state snapshot URL (zero CDN staleness) and prune old ones."""
         body = json.dumps(state, indent=2).encode("utf-8")
-        self._state_url = self._put_blob(
-            STATE_PATHNAME,
+        new_url = self._put_blob(
+            f"{STATE_PREFIX}.json",
             body,
             content_type="application/json",
-            cache_max_age=0,
+            cache_max_age=31536000,
+            random_suffix=True,
         )
+        to_delete = [u for u in old_urls if u != new_url]
+        if to_delete:
+            try:
+                self._delete_urls(to_delete)
+            except Exception:
+                pass
 
     def get_snapshot(self) -> dict[str, Any]:
-        return self._load_state()
+        state, _ = self._load_state()
+        return state
 
     def patch_config(self, patch: ConfigPatch) -> tuple[bool, FrameConfig, str]:
-        state = self._load_state()
+        state, old_urls = self._load_state()
         server_ts = state["configUpdatedAt"]
         if patch.configUpdatedAt is not None:
             incoming_dt = _parse_iso(patch.configUpdatedAt)
@@ -162,11 +182,11 @@ class VercelBlobStore:
         state["config"] = validated.model_dump()
         state["configUpdatedAt"] = new_ts
         state["updatedAt"] = utc_now_iso()
-        self._save_state(state)
+        self._save_state(state, old_urls)
         return True, validated, new_ts
 
     def set_note(self, payload: NoteCreate) -> Note:
-        state = self._load_state()
+        state, old_urls = self._load_state()
         now = utc_now_iso()
         note = Note(
             id=f"n_{uuid.uuid4().hex[:8]}",
@@ -179,21 +199,21 @@ class VercelBlobStore:
         notes.insert(0, note.model_dump())
         del notes[30:]
         state["updatedAt"] = now
-        self._save_state(state)
+        self._save_state(state, old_urls)
         return note
 
     def set_note_read(self, note_id: str, read: bool) -> Optional[Note]:
-        state = self._load_state()
+        state, old_urls = self._load_state()
         for item in state.get("notes", []):
             if item["id"] == note_id:
                 item["read"] = bool(read)
                 state["updatedAt"] = utc_now_iso()
-                self._save_state(state)
+                self._save_state(state, old_urls)
                 return Note.model_validate(item)
         return None
 
     def mark_all_notes_read(self) -> int:
-        state = self._load_state()
+        state, old_urls = self._load_state()
         changed = 0
         for item in state.get("notes", []):
             if not item.get("read", False):
@@ -201,25 +221,25 @@ class VercelBlobStore:
                 changed += 1
         if changed:
             state["updatedAt"] = utc_now_iso()
-            self._save_state(state)
+            self._save_state(state, old_urls)
         return changed
 
     def delete_note(self, note_id: str) -> bool:
-        state = self._load_state()
+        state, old_urls = self._load_state()
         notes = state.get("notes", [])
         idx = next((i for i, n in enumerate(notes) if n["id"] == note_id), None)
         if idx is None:
             return False
         notes.pop(idx)
         state["updatedAt"] = utc_now_iso()
-        self._save_state(state)
+        self._save_state(state, old_urls)
         return True
 
     def clear_note(self) -> None:
-        state = self._load_state()
+        state, old_urls = self._load_state()
         state["notes"] = []
         state["updatedAt"] = utc_now_iso()
-        self._save_state(state)
+        self._save_state(state, old_urls)
 
     def add_photo(self, raw_bytes: bytes, caption: str = "", preset: str = "balanced") -> PhotoEntry:
         optimized = optimize_photo_for_pw2(raw_bytes, preset=preset)
@@ -230,6 +250,7 @@ class VercelBlobStore:
             optimized.png_bytes,
             content_type="image/png",
             cache_max_age=31536000,
+            random_suffix=False,
         )
         self._media_urls[file_name] = blob_url
 
@@ -243,16 +264,16 @@ class VercelBlobStore:
             uploadedAt=now,
         )
 
-        state = self._load_state()
+        state, old_urls = self._load_state()
         record = entry.model_dump()
         record["_blobUrl"] = blob_url
         state["photos"].append(record)
         state["updatedAt"] = now
-        self._save_state(state)
+        self._save_state(state, old_urls)
         return entry
 
     def delete_photo(self, photo_id: str) -> bool:
-        state = self._load_state()
+        state, old_urls = self._load_state()
         photos = state.get("photos", [])
         idx = next((i for i, p in enumerate(photos) if p["id"] == photo_id), None)
         if idx is None:
@@ -260,7 +281,7 @@ class VercelBlobStore:
 
         removed = photos.pop(idx)
         state["updatedAt"] = utc_now_iso()
-        self._save_state(state)
+        self._save_state(state, old_urls)
 
         blob_url = removed.get("_blobUrl") or self._find_blob_url(f"{MEDIA_PREFIX}{photo_id}.png")
         if blob_url:
@@ -272,7 +293,7 @@ class VercelBlobStore:
         return True
 
     def reorder_photos(self, ordered_ids: list[str]) -> list[PhotoEntry]:
-        state = self._load_state()
+        state, old_urls = self._load_state()
         by_id = {p["id"]: p for p in state.get("photos", [])}
         reordered = [by_id[pid] for pid in ordered_ids if pid in by_id]
         seen = {p["id"] for p in reordered}
@@ -281,7 +302,7 @@ class VercelBlobStore:
                 reordered.append(p)
         state["photos"] = reordered
         state["updatedAt"] = utc_now_iso()
-        self._save_state(state)
+        self._save_state(state, old_urls)
         return [PhotoEntry.model_validate(p) for p in reordered]
 
     def get_media_bytes(self, filename: str) -> Optional[bytes]:
@@ -291,8 +312,7 @@ class VercelBlobStore:
 
         url = self._media_urls.get(safe_name)
         if not url:
-            # Look up in state.json first (avoids extra list call), then fallback to list API
-            state = self._load_state()
+            state, _ = self._load_state()
             for p in state.get("photos", []):
                 if p.get("imageUrl") == f"/media/{safe_name}" and p.get("_blobUrl"):
                     url = p["_blobUrl"]
