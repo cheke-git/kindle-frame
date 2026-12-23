@@ -1,0 +1,4 @@
+fastapi>=0.115.0
+python-multipart>=0.0.12
+pillow>=11.0.0
+requests>=2.32.0

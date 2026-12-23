@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kindle Frame — Control Panel</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <h1>Kindle Frame</h1>
+        <p class="subtitle">Paperwhite 2 · 758×1024 E-Ink Control Panel</p>
+      </div>
+      <div class="topbar-meta">
+        <span id="photo-count-badge" class="badge">0 photos</span>
+        <a href="/api/manifest.json" target="_blank" rel="noopener" class="btn btn-ghost">manifest.json</a>
+        <button type="button" id="logout-btn" class="btn btn-ghost btn-sm" hidden>Lock</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Password Lock Screen (shown when ADMIN_PASSWORD is set) -->
+  <section id="login-screen" class="login-screen" hidden>
+    <div class="card login-card">
+      <h2>Kindle Frame</h2>
+      <p class="muted">Enter your control panel password to continue.</p>
+      <form id="login-form" class="stack" style="margin-top: 14px;">
+        <label class="field">
+          <span>Password</span>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••••" required />
+        </label>
+        <p id="login-error" class="login-error" hidden>Incorrect password. Please try again.</p>
+        <button type="submit" class="btn btn-primary" id="login-btn">Unlock</button>
+      </form>
+    </div>
+  </section>
+
+  <main id="app-main" class="container">
+    <section class="grid-two">
+      <!-- Upload & Gallery -->
+      <div class="card card-span-2">
+        <div class="card-header">
+          <div>
+            <h2>Photos</h2>
+            <p class="muted">Auto-matched long edge to PW2 (758×1024) & Floyd-Steinberg dithered to 16-level E-Ink grayscale.</p>
+          </div>
+        </div>
+
+        <form id="upload-form" class="upload-box">
+          <div class="upload-inputs">
+            <label class="file-drop" for="photo-files">
+              <input id="photo-files" name="files" type="file" accept="image/*" multiple />
+              <span id="file-label">Tap to choose photo(s) — 1 opens Crop & B&W Studio</span>
+            </label>
+            <select id="bulk-preset" aria-label="B&W Preset">
+              <option value="balanced">Balanced (Default)</option>
+              <option value="vivid">Vivid (High Contrast)</option>
+              <option value="soft">Soft Portrait</option>
+              <option value="noir">Noir (Dramatic)</option>
+              <option value="bright">Bright (Low-Light)</option>
+            </select>
+            <input id="photo-caption" name="caption" type="text" placeholder="Optional caption..." maxlength="120" />
+            <button type="submit" class="btn btn-primary" id="upload-btn">Upload & Dither</button>
+          </div>
+        </form>
+
+        <div id="gallery" class="gallery"></div>
+        <div id="gallery-pagination" class="pagination" hidden>
+          <button type="button" id="gallery-prev" class="btn btn-sm">← Prev</button>
+          <span id="gallery-page-info" class="muted">Page 1 of 1</span>
+          <button type="button" id="gallery-next" class="btn btn-sm">Next →</button>
+        </div>
+      </div>
+
+      <!-- Messages / Notes -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Messages <span id="unread-badge" class="badge">0 unread</span></h2>
+            <p class="muted">Latest unread note shows on the Photo overlay; read/unread can be toggled here or on the Kindle.</p>
+          </div>
+          <button type="button" id="mark-all-read-btn" class="btn btn-ghost btn-sm" hidden>Mark All Read</button>
+        </div>
+
+        <form id="note-form" class="stack" style="margin-bottom: 14px;">
+          <label class="field">
+            <span>From (Author)</span>
+            <input id="note-author" type="text" placeholder="Your name" maxlength="60" required />
+          </label>
+          <label class="field">
+            <span class="field-row"><span>Message</span><span id="note-char-count" class="muted">0 / 500</span></span>
+            <textarea id="note-text" rows="3" placeholder="Leave a note for the frame..." maxlength="500" required></textarea>
+          </label>
+          <button type="submit" class="btn btn-primary">Send Note</button>
+        </form>
+
+        <div id="notes-list" class="notes-list"></div>
+      </div>
+
+      <!-- Frame & Dashboard Settings -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Settings & Widgets</h2>
+            <p class="muted">Synced to the Kindle on timed and manual wakeups.</p>
+          </div>
+        </div>
+
+        <form id="config-form" class="stack">
+          <fieldset class="group">
+            <legend>Photo Playback</legend>
+            <div class="row-2">
+              <label class="field">
+                <span>Orientation</span>
+                <select id="cfg-orientation">
+                  <option value="portrait">Portrait (758×1024)</option>
+                  <option value="landscape">Landscape (1024×758)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Order Mode</span>
+                <select id="cfg-photoMode">
+                  <option value="random">Random</option>
+                  <option value="sequential">Sequential</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="field">
+              <span>Refresh Photo Timer (HH:MM)</span>
+              <div class="timer-row">
+                <input id="cfg-timer-hours" type="number" min="0" max="168" value="2" aria-label="Hours" />
+                <span class="timer-sep">hr</span>
+                <input id="cfg-timer-minutes" type="number" min="0" max="59" value="0" aria-label="Minutes" />
+                <span class="timer-sep">min</span>
+              </div>
+              <div class="presets">
+                <button type="button" class="chip" data-h="0" data-m="15">15m</button>
+                <button type="button" class="chip" data-h="0" data-m="30">30m</button>
+                <button type="button" class="chip" data-h="1" data-m="0">1h</button>
+                <button type="button" class="chip" data-h="2" data-m="0">2h</button>
+                <button type="button" class="chip" data-h="6" data-m="0">6h</button>
+                <button type="button" class="chip" data-h="24" data-m="0">24h</button>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="group">
+            <legend>Photo Overlay</legend>
+            <label class="toggle">
+              <input id="cfg-showPhotoOverlay" type="checkbox" />
+              <span><strong>Show Photo Overlay</strong> (master toggle)</span>
+            </label>
+            <div id="overlay-subtoggles" class="subtoggles">
+              <label class="toggle"><input id="cfg-ov-notes" type="checkbox" /> <span>Latest Note (text, author & timestamp)</span></label>
+              <label class="toggle"><input id="cfg-ov-weather" type="checkbox" /> <span>Weather</span></label>
+              <label class="toggle"><input id="cfg-ov-date" type="checkbox" /> <span>Date</span></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="group">
+            <legend>Dashboard Widgets (Manual Wake)</legend>
+            <div class="subtoggles">
+              <label class="toggle"><input id="cfg-dw-time" type="checkbox" /> <span>Time & Date</span></label>
+              <label class="toggle"><input id="cfg-dw-battery" type="checkbox" /> <span>Battery</span></label>
+              <label class="toggle"><input id="cfg-dw-weather" type="checkbox" /> <span>Weather</span></label>
+              <label class="toggle"><input id="cfg-dw-notes" type="checkbox" /> <span>Notes</span></label>
+              <label class="toggle"><input id="cfg-dw-photoControls" type="checkbox" /> <span>Photo Controls (Next, Mode, Orientation, Timer)</span></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="group">
+            <legend>Weather, Time & Power</legend>
+            <label class="field">
+              <span>Weather Location</span>
+              <input id="cfg-weatherLocation" type="text" placeholder="e.g., New Haven, CT" maxlength="120" required />
+            </label>
+            <div class="row-2">
+              <label class="field">
+                <span>Temperature Unit</span>
+                <select id="cfg-tempUnit">
+                  <option value="F">Fahrenheit (°F)</option>
+                  <option value="C">Celsius (°C)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Clock Format</span>
+                <select id="cfg-timeFormat">
+                  <option value="12h">12-hour</option>
+                  <option value="24h">24-hour</option>
+                </select>
+              </label>
+            </div>
+            <div class="row-2">
+              <label class="field">
+                <span>Power Mode</span>
+                <select id="cfg-powerMode">
+                  <option value="deep-sleep">Deep Sleep (Power button wake)</option>
+                  <option value="tap-idle">Tap Idle (Tap-on-glass wake)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Idle Return to Photo (sec)</span>
+                <input id="cfg-idleSleepSeconds" type="number" min="10" max="600" value="45" />
+              </label>
+            </div>
+            <label class="toggle">
+              <input id="cfg-syncOnManualWake" type="checkbox" />
+              <span>Sync fresh manifest & notes on manual wake</span>
+            </label>
+          </fieldset>
+
+          <button type="submit" class="btn btn-primary">Save Settings</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- Interactive Crop & B&W E-Ink Preset Modal -->
+  <div id="crop-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="crop-modal-title">
+      <div class="modal-head">
+        <div>
+          <h3 id="crop-modal-title">Crop &amp; E-Ink B&amp;W Studio</h3>
+          <p class="muted" id="crop-dims-hint">Drag to frame · Zoom · Preview real 16-level E-Ink dithering</p>
+        </div>
+        <button type="button" id="crop-close-btn" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+
+      <div class="crop-stage-wrap">
+        <div id="crop-stage" class="crop-stage portrait">
+          <canvas id="crop-canvas"></canvas>
+          <img id="eink-preview-img" class="eink-preview-img" alt="E-Ink dithered preview" hidden />
+          <div id="eink-loading" class="eink-loading" hidden>Dithering E-Ink preview…</div>
+        </div>
+      </div>
+
+      <div class="crop-controls">
+        <div class="crop-toolbar">
+          <label class="zoom-wrap">
+            <span>Zoom</span>
+            <input id="crop-zoom" type="range" min="1" max="3" step="0.02" value="1" />
+          </label>
+          <button type="button" id="crop-flip-btn" class="btn btn-sm">Flip Portrait / Landscape</button>
+          <button type="button" id="crop-mode-btn" class="btn btn-sm">Preview E-Ink</button>
+        </div>
+
+        <div class="preset-bar" role="group" aria-label="B&W E-Ink Presets">
+          <button type="button" class="preset-pill active" data-preset="balanced">Balanced</button>
+          <button type="button" class="preset-pill" data-preset="vivid">Vivid</button>
+          <button type="button" class="preset-pill" data-preset="soft">Soft Portrait</button>
+          <button type="button" class="preset-pill" data-preset="noir">Noir</button>
+          <button type="button" class="preset-pill" data-preset="bright">Bright</button>
+        </div>
+
+        <div class="crop-footer">
+          <input id="crop-caption" type="text" placeholder="Optional caption..." maxlength="120" />
+          <button type="button" id="crop-cancel-btn" class="btn btn-ghost">Cancel</button>
+          <button type="button" id="crop-save-btn" class="btn btn-primary">Save to Frame</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
