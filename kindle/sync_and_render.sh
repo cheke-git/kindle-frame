@@ -23,6 +23,7 @@ LOCAL_OVERRIDES="$STATE_DIR/local_overrides.env"
 LOCAL_DIRTY="$STATE_DIR/local_dirty"
 LAST_PHOTO_FILE="$STATE_DIR/last_photo_id"
 SEQ_INDEX_FILE="$STATE_DIR/seq_index"
+PRIORITY_QUEUE="$STATE_DIR/priority_queue"
 LAST_SYNC_AT_FILE="$STATE_DIR/last_sync_at"
 LOG_FILE="$BASE_DIR/kindleframe.log"
 
@@ -182,7 +183,7 @@ KEEP_LIST="$STATE_DIR/keep_files.txt"
 : > "$KEEP_LIST"
 
 TAB=$(printf '\t')
-while IFS="$TAB" read -r rec f1 f2 f3 f4 f5 f6; do
+while IFS="$TAB" read -r rec f1 f2 f3 f4 f5 f6 f7; do
     case "$rec" in
         KV)
             case "$f1" in
@@ -212,7 +213,7 @@ while IFS="$TAB" read -r rec f1 f2 f3 f4 f5 f6; do
             esac
             ;;
         PHOTO)
-            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$f1" "$f2" "$f3" "${f4:-}" "${f5:-}" "${f6:-}" >> "$PHOTO_LIST"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$f1" "$f2" "$f3" "${f4:-}" "${f5:-}" "${f6:-}" "${f7:-0}" >> "$PHOTO_LIST"
             ;;
     esac
 done < "$SYNC_FILE"
@@ -228,18 +229,28 @@ printf '%s\n' "$REFRESH_SECONDS" > "$STATE_DIR/refresh_seconds"
 
 # Incremental checksum cache sync (only when online — 1 PNG per photo)
 if [ "$ONLINE" -eq 1 ]; then
-    while IFS="$TAB" read -r pid sha img_url _rest; do
+    while IFS="$TAB" read -r pid sha img_url _h _x _y is_guest; do
         [ -z "$pid" ] && continue
         short_sha=$(printf '%s' "$sha" | cut -c1-12)
         c_file="${pid}_${short_sha}.png"
         printf '%s\n' "$c_file" >> "$KEEP_LIST"
 
         if [ ! -s "$CACHE_DIR/$c_file" ]; then
-            log "Downloading $c_file"
-            kf_curl --connect-timeout "$CURL_TIMEOUT" --max-time 60 \
-                "${SERVER_URL}${img_url}" -o "$CACHE_DIR/$c_file.tmp" \
-                && mv "$CACHE_DIR/$c_file.tmp" "$CACHE_DIR/$c_file" \
-                || rm -f "$CACHE_DIR/$c_file.tmp"
+            log "Downloading $c_file (guest=${is_guest:-0})"
+            if kf_curl --connect-timeout "$CURL_TIMEOUT" --max-time 60 \
+                "${SERVER_URL}${img_url}" -o "$CACHE_DIR/$c_file.tmp"; then
+                mv "$CACHE_DIR/$c_file.tmp" "$CACHE_DIR/$c_file"
+                # Newly arrived guest photos jump to the front of the priority queue!
+                if [ "${is_guest:-0}" = "1" ]; then
+                    touch "$PRIORITY_QUEUE"
+                    if ! grep -Fq "$pid" "$PRIORITY_QUEUE"; then
+                        printf '%s\n' "$pid" >> "$PRIORITY_QUEUE"
+                        log "Queued new guest photo $pid for priority display"
+                    fi
+                fi
+            else
+                rm -f "$CACHE_DIR/$c_file.tmp"
+            fi
         fi
     done < "$PHOTO_LIST"
 
@@ -314,6 +325,21 @@ LAST_ID=""
 SEL_ROW=""
 if [ "$MODE" = "--render-current" ] && [ -n "$LAST_ID" ]; then
     SEL_ROW=$(grep -F "${LAST_ID}${TAB}" "$PHOTO_LIST" | head -n 1)
+fi
+
+# Priority queue for newly uploaded 3rd-party guest photos (pops FIFO without disturbing normal order)
+if [ -z "$SEL_ROW" ] && [ -s "$PRIORITY_QUEUE" ]; then
+    while [ -s "$PRIORITY_QUEUE" ]; do
+        PQ_ID=$(head -n 1 "$PRIORITY_QUEUE")
+        sed -n '2,$p' "$PRIORITY_QUEUE" > "${PRIORITY_QUEUE}.tmp" && mv "${PRIORITY_QUEUE}.tmp" "$PRIORITY_QUEUE"
+        [ -z "$PQ_ID" ] && continue
+        CAND_ROW=$(grep -F "${PQ_ID}${TAB}" "$PHOTO_LIST" | head -n 1)
+        if [ -n "$CAND_ROW" ]; then
+            SEL_ROW="$CAND_ROW"
+            log "Selected priority guest photo $PQ_ID"
+            break
+        fi
+    done
 fi
 
 if [ -z "$SEL_ROW" ]; then

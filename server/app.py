@@ -28,6 +28,8 @@ from .models import (
     ConfigPatch,
     DashboardData,
     FrameConfig,
+    InviteCreate,
+    InviteUpdate,
     ManifestResponse,
     Note,
     NoteCreate,
@@ -35,7 +37,7 @@ from .models import (
     PhotoEntry,
     PhotosReorder,
 )
-from .store import FrameStore
+from .store import FrameStore, InviteInactiveError, QuotaExceededError
 from .weather import WeatherService
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -191,8 +193,9 @@ def create_app(
         ]
         for p in manifest.photos:
             p_has_ov, _, _, p_ov_x, p_ov_y = get_overlay_geometry(cfg, w, n, caption=p.caption)
+            is_guest = 1 if p.ownerInviteId else 0
             lines.append(
-                f"PHOTO\t{clean(p.id)}\t{clean(p.sha256)}\t{clean(p.imageUrl)}\t{1 if p_has_ov else 0}\t{p_ov_x}\t{p_ov_y}"
+                f"PHOTO\t{clean(p.id)}\t{clean(p.sha256)}\t{clean(p.imageUrl)}\t{1 if p_has_ov else 0}\t{p_ov_x}\t{p_ov_y}\t{is_guest}"
             )
         return PlainTextResponse("\n".join(lines) + "\n")
 
@@ -429,6 +432,141 @@ def create_app(
 
     @app.get("/media/{filename}", dependencies=[Depends(require_auth)])
     def get_media(filename: str, upright: int = Query(default=0)) -> Response:
+        raw = store.get_media_bytes(filename)
+        if raw is None:
+            raise HTTPException(status_code=404, detail="Media file not found")
+        if upright == 1:
+            with Image.open(io.BytesIO(raw)) as img:
+                rotated = img.transpose(Image.Transpose.ROTATE_90)
+                buf = io.BytesIO()
+                rotated.save(buf, format="PNG", optimize=True)
+            raw = buf.getvalue()
+        return Response(
+            content=raw,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
+
+    # ===== Admin Invite Management =====
+
+    @app.get("/api/invites", dependencies=[Depends(require_auth)])
+    def list_invites() -> dict:
+        return {"invites": store.list_invites()}
+
+    @app.post("/api/invites", status_code=201, dependencies=[Depends(require_auth)])
+    def create_invite(payload: InviteCreate) -> dict:
+        return store.create_invite(payload)
+
+    @app.patch("/api/invites/{invite_id}", dependencies=[Depends(require_auth)])
+    def update_invite(invite_id: str, payload: InviteUpdate) -> dict:
+        updated = store.update_invite(invite_id, payload)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Invite not found")
+        return updated
+
+    @app.delete("/api/invites/{invite_id}", status_code=204, dependencies=[Depends(require_auth)])
+    def delete_invite(invite_id: str) -> None:
+        if not store.delete_invite(invite_id):
+            raise HTTPException(status_code=404, detail="Invite not found")
+
+    # ===== Scoped Guest Invite Page & APIs (no admin password needed; strictly scoped by code) =====
+
+    @app.get("/invite/{code}", include_in_schema=False)
+    def guest_invite_page(code: str) -> FileResponse:
+        invite_html = PUBLIC_DIR / "invite.html"
+        if not invite_html.exists():
+            raise HTTPException(status_code=404, detail="Invite UI not found")
+        return FileResponse(invite_html)
+
+    @app.get("/api/invite/{code}")
+    def get_guest_invite(code: str) -> dict:
+        ctx = store.get_guest_context(code)
+        if ctx is None:
+            raise HTTPException(status_code=404, detail="Invite link not found")
+        invite, owned = ctx
+        return {
+            "invite": {
+                "name": invite.name,
+                "maxPhotos": invite.maxPhotos,
+                "usedCount": len(owned),
+                "active": invite.active,
+            },
+            "photos": [
+                {
+                    **p.model_dump(),
+                    "imageUrl": f"/api/invite/{code}/media/{Path(p.imageUrl).name}",
+                }
+                for p in owned
+            ],
+        }
+
+    @app.post("/api/invite/{code}/preview")
+    async def guest_preview_photo(
+        code: str,
+        file: UploadFile = File(...),
+        preset: str = Form(default="balanced"),
+    ) -> Response:
+        ctx = store.get_guest_context(code)
+        if ctx is None:
+            raise HTTPException(status_code=404, detail="Invite link not found")
+        invite, _ = ctx
+        if not invite.active:
+            raise HTTPException(status_code=403, detail="This invite link is currently paused")
+        if preset not in PRESETS:
+            raise HTTPException(status_code=400, detail=f"Invalid preset: {preset}")
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty file")
+        try:
+            png_bytes = preview_photo_for_pw2(raw, preset=preset)
+        except (UnidentifiedImageError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="Unsupported or corrupted image") from exc
+        return Response(content=png_bytes, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/invite/{code}/photos", status_code=201)
+    async def guest_upload_photo(
+        code: str,
+        file: UploadFile = File(...),
+        caption: str = Form(default=""),
+        preset: str = Form(default="balanced"),
+    ) -> dict:
+        if preset not in PRESETS:
+            raise HTTPException(status_code=400, detail=f"Invalid preset: {preset}")
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty file")
+        try:
+            entry = store.add_guest_photo(code, raw, caption=caption, preset=preset)
+        except InviteInactiveError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except QuotaExceededError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (UnidentifiedImageError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="Unsupported or corrupted image") from exc
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Invite link not found")
+        data = entry.model_dump()
+        data["imageUrl"] = f"/api/invite/{code}/media/{Path(entry.imageUrl).name}"
+        return {"uploaded": data}
+
+    @app.delete("/api/invite/{code}/photos/{photo_id}", status_code=204)
+    def guest_delete_photo(code: str, photo_id: str) -> None:
+        try:
+            res = store.delete_guest_photo(code, photo_id)
+        except InviteInactiveError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if res is None:
+            raise HTTPException(status_code=404, detail="Invite link not found")
+        if res is False:
+            raise HTTPException(status_code=403, detail="Photo not found or not owned by this invite")
+
+    @app.get("/api/invite/{code}/media/{filename}")
+    def guest_get_media(code: str, filename: str, upright: int = Query(default=0)) -> Response:
+        owns = store.guest_owns_media(code, filename)
+        if owns is None:
+            raise HTTPException(status_code=404, detail="Invite link not found")
+        if not owns:
+            raise HTTPException(status_code=403, detail="Access denied")
         raw = store.get_media_bytes(filename)
         if raw is None:
             raise HTTPException(status_code=404, detail="Media file not found")

@@ -112,6 +112,64 @@ body {
   padding: 18px;
 }
 
+.collapsible > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  user-select: none;
+}
+.collapsible > summary::-webkit-details-marker { display: none; }
+.collapsible > summary h2 { margin: 0; font-size: 1.05rem; }
+.collapsible .chevron {
+  font-size: 1.1rem;
+  color: var(--muted);
+  transition: transform 0.16s ease;
+  flex-shrink: 0;
+}
+.collapsible:not([open]) .chevron { transform: rotate(-90deg); }
+.collapsible .card-body { margin-top: 14px; }
+
+.invite-create-row {
+  display: grid;
+  grid-template-columns: 1fr 84px auto;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.invites-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.invite-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.invite-item.paused { opacity: 0.65; }
+
+.invite-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.invite-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .card-header {
   display: flex;
   justify-content: space-between;

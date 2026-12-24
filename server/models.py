@@ -118,6 +118,28 @@ class PhotoEntry(BaseModel):
     naturalOrientation: Literal["portrait", "landscape"] = "portrait"
     caption: str = ""
     uploadedAt: str
+    ownerInviteId: Optional[str] = None
+    uploadedBy: Optional[str] = None
+
+
+class InviteEntry(BaseModel):
+    id: str
+    code: str
+    name: str
+    maxPhotos: int = Field(default=5, ge=1, le=200)
+    active: bool = True
+    createdAt: str
+
+
+class InviteCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    maxPhotos: int = Field(default=5, ge=1, le=200)
+
+
+class InviteUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    maxPhotos: Optional[int] = Field(default=None, ge=1, le=200)
+    active: Optional[bool] = None
 
 
 class PhotosReorder(BaseModel):

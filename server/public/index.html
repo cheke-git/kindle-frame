@@ -40,13 +40,15 @@
   <main id="app-main" class="container" hidden>
     <section class="grid-two">
       <!-- Upload & Gallery -->
-      <div class="card card-span-2">
-        <div class="card-header">
+      <details class="card card-span-2 collapsible" open>
+        <summary class="card-summary">
           <div>
             <h2>Photos</h2>
             <p class="muted">Auto-matched long edge to PW2 (758×1024) & Floyd-Steinberg dithered to 16-level E-Ink grayscale.</p>
           </div>
-        </div>
+          <span class="chevron" aria-hidden="true">▾</span>
+        </summary>
+        <div class="card-body">
 
         <form id="upload-form" class="upload-box">
           <div class="upload-inputs">
@@ -72,15 +74,20 @@
           <span id="gallery-page-info" class="muted">Page 1 of 1</span>
           <button type="button" id="gallery-next" class="btn btn-sm">Next →</button>
         </div>
-      </div>
+        </div>
+      </details>
 
       <!-- Messages / Notes -->
-      <div class="card">
-        <div class="card-header">
+      <details class="card collapsible" open>
+        <summary class="card-summary">
           <div>
             <h2>Messages <span id="unread-badge" class="badge">0 unread</span></h2>
-            <p class="muted">Latest unread note shows on the Photo overlay; read/unread can be toggled here or on the Kindle.</p>
+            <p class="muted">Latest unread note shows centered on the photo; read/unread can be toggled here or on the Kindle.</p>
           </div>
+          <span class="chevron" aria-hidden="true">▾</span>
+        </summary>
+        <div class="card-body">
+        <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
           <button type="button" id="mark-all-read-btn" class="btn btn-ghost btn-sm" hidden>Mark All Read</button>
         </div>
 
@@ -97,16 +104,38 @@
         </form>
 
         <div id="notes-list" class="notes-list"></div>
-      </div>
+        </div>
+      </details>
+
+      <!-- Guest Invites -->
+      <details class="card collapsible">
+        <summary class="card-summary">
+          <div>
+            <h2>Guest Invites <span id="invites-count-badge" class="badge">0 active</span></h2>
+            <p class="muted">Share a private link so family/friends can add &amp; remove up to N photos. New guest photos jump to the front of your Kindle queue.</p>
+          </div>
+          <span class="chevron" aria-hidden="true">▾</span>
+        </summary>
+        <div class="card-body">
+          <form id="invite-form" class="invite-create-row">
+            <input id="invite-name" type="text" placeholder="Guest name (e.g., Mom)" maxlength="60" required />
+            <input id="invite-max" type="number" min="1" max="200" value="5" aria-label="Max photos" title="Max photos" required />
+            <button type="submit" class="btn btn-primary">Create Link</button>
+          </form>
+          <div id="invites-list" class="invites-list"></div>
+        </div>
+      </details>
 
       <!-- Frame & Dashboard Settings -->
-      <div class="card">
-        <div class="card-header">
+      <details class="card card-span-2 collapsible">
+        <summary class="card-summary">
           <div>
-            <h2>Settings & Widgets</h2>
+            <h2>Settings &amp; Widgets</h2>
             <p class="muted">Synced to the Kindle on timed and manual wakeups.</p>
           </div>
-        </div>
+          <span class="chevron" aria-hidden="true">▾</span>
+        </summary>
+        <div class="card-body">
 
         <form id="config-form" class="stack">
           <fieldset class="group">
@@ -214,7 +243,8 @@
 
           <button type="submit" class="btn btn-primary">Save Settings</button>
         </form>
-      </div>
+        </div>
+      </details>
     </section>
   </main>
 

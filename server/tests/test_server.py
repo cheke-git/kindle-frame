@@ -395,6 +395,103 @@ def test_password_and_kindle_token_auth(tmp_path: Path) -> None:
     assert client.get("/api/kindle/sync.txt", headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
+def test_guest_invites_quota_isolation_and_priority_flag(tmp_path: Path) -> None:
+    auth = AuthConfig(admin_password="admin-pw", kindle_token="kindle-tok")
+    app = create_app(data_dir=tmp_path / "data", enable_weather=False, auth_config=auth)
+    admin = TestClient(app)
+    guest = TestClient(app)
+
+    # Admin logs in and uploads 1 admin photo + creates a guest invite (maxPhotos=2)
+    assert admin.post("/api/auth/login", json={"password": "admin-pw"}).status_code == 200
+    sample_jpg = _make_sample_jpeg(500, 700)
+    admin_up = admin.post(
+        "/api/photos",
+        files=[("files", ("admin.jpg", sample_jpg, "image/jpeg"))],
+        data={"caption": "Admin photo"},
+    )
+    assert admin_up.status_code == 201
+    admin_pid = admin_up.json()["uploaded"][0]["id"]
+
+    inv_resp = admin.post("/api/invites", json={"name": "Mom", "maxPhotos": 2})
+    assert inv_resp.status_code == 201
+    inv = inv_resp.json()
+    code = inv["code"]
+
+    # Guest page HTML loads without admin password
+    assert guest.get(f"/invite/{code}").status_code == 200
+
+    # Guest sees 0/2 photos and CANNOT see admin's photo
+    g_info = guest.get(f"/api/invite/{code}")
+    assert g_info.status_code == 200
+    assert g_info.json()["invite"]["name"] == "Mom"
+    assert g_info.json()["photos"] == []
+    assert guest.get(f"/api/invite/{code}/media/{admin_pid}.png").status_code == 403
+    assert guest.delete(f"/api/invite/{code}/photos/{admin_pid}").status_code == 403
+
+    # Guest previews & uploads 2 photos (reaching quota=2)
+    prev = guest.post(
+        f"/api/invite/{code}/preview",
+        files={"file": ("g1.jpg", sample_jpg, "image/jpeg")},
+        data={"preset": "vivid"},
+    )
+    assert prev.status_code == 200
+
+    g1 = guest.post(
+        f"/api/invite/{code}/photos",
+        files={"file": ("g1.jpg", sample_jpg, "image/jpeg")},
+        data={"caption": "From Mom 1", "preset": "balanced"},
+    )
+    assert g1.status_code == 201
+    g1_id = g1.json()["uploaded"]["id"]
+    assert g1.json()["uploaded"]["uploadedBy"] == "Mom"
+
+    g2 = guest.post(
+        f"/api/invite/{code}/photos",
+        files={"file": ("g2.jpg", sample_jpg, "image/jpeg")},
+        data={"caption": "From Mom 2"},
+    )
+    assert g2.status_code == 201
+
+    # 3rd upload hits quota -> 409 Conflict
+    g3 = guest.post(
+        f"/api/invite/{code}/photos",
+        files={"file": ("g3.jpg", sample_jpg, "image/jpeg")},
+    )
+    assert g3.status_code == 409
+
+    # Guest can view their own media & delete one to free a slot
+    assert guest.get(f"/api/invite/{code}/media/{g1_id}.png").status_code == 200
+    assert guest.delete(f"/api/invite/{code}/photos/{g1_id}").status_code == 204
+    assert len(guest.get(f"/api/invite/{code}").json()["photos"]) == 1
+
+    # Sync feed marks admin photo isGuest=0 and guest photo isGuest=1
+    sync_txt = admin.get(
+        "/api/kindle/sync.txt",
+        headers={"Authorization": "Bearer kindle-tok"},
+    ).text
+    assert f"PHOTO\t{admin_pid}\t" in sync_txt
+    g2_id = g2.json()["uploaded"]["id"]
+    lines = [ln for ln in sync_txt.splitlines() if ln.startswith("PHOTO\t")]
+    by_id = {ln.split("\t")[1]: ln.split("\t") for ln in lines}
+    assert by_id[admin_pid][-1] == "0"
+    assert by_id[g2_id][-1] == "1"
+
+    # Pausing invite blocks uploads with 403
+    assert admin.patch(f"/api/invites/{inv['id']}", json={"active": False}).status_code == 200
+    blocked = guest.post(
+        f"/api/invite/{code}/photos",
+        files={"file": ("g4.jpg", sample_jpg, "image/jpeg")},
+    )
+    assert blocked.status_code == 403
+
+    # Deleting invite revokes link (404) while KEEPING Mom's photo on the frame for Admin
+    assert admin.delete(f"/api/invites/{inv['id']}").status_code == 204
+    assert guest.get(f"/api/invite/{code}").status_code == 404
+    remaining_ids = [p["id"] for p in admin.get("/api/manifest.json").json()["photos"]]
+    assert g2_id in remaining_ids
+
+
+
 
 
 

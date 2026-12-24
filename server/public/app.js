@@ -59,6 +59,7 @@
 
       const isLandscape = p.naturalOrientation === "landscape";
       const orientTag = isLandscape ? "Landscape" : "Portrait";
+      const ownerTag = p.uploadedBy ? ` · by ${p.uploadedBy}` : "";
       const previewUrl = isLandscape ? `${p.imageUrl}?upright=1` : p.imageUrl;
       card.innerHTML = `
         <div class="photo-frame">
@@ -66,7 +67,7 @@
         </div>
         <div class="photo-meta">
           <div class="photo-caption" title="${escapeHtml(p.caption || p.id)}">${escapeHtml(p.caption || p.id)}</div>
-          <div class="photo-hash">${orientTag} · ${p.sha256.slice(0, 10)}…</div>
+          <div class="photo-hash">${orientTag}${escapeHtml(ownerTag)} · ${p.sha256.slice(0, 8)}…</div>
           <div class="photo-actions">
             <button type="button" class="btn btn-sm" data-move="-1" ${idx === 0 ? "disabled" : ""} title="Move earlier">←</button>
             <button type="button" class="btn btn-sm" data-move="1" ${idx === photos.length - 1 ? "disabled" : ""} title="Move later">→</button>
@@ -195,6 +196,103 @@
     renderGallery();
     renderNote();
     renderConfig();
+    await refreshInvites();
+  }
+
+  async function refreshInvites() {
+    const list = $("invites-list");
+    const badge = $("invites-count-badge");
+    if (!list) return;
+    try {
+      const data = await api("/api/invites");
+      const invites = data?.invites || [];
+      const activeCount = invites.filter((i) => i.active).length;
+      badge.textContent = `${activeCount} active`;
+
+      if (!invites.length) {
+        list.innerHTML = `<p class="muted">No guest invites yet. Create one above to share a private link.</p>`;
+        return;
+      }
+
+      list.innerHTML = "";
+      invites.forEach((inv) => {
+        const shareUrl = `${window.location.origin}/invite/${inv.code}`;
+        const row = document.createElement("div");
+        row.className = `invite-item ${inv.active ? "" : "paused"}`;
+        row.innerHTML = `
+          <div class="invite-head">
+            <div>
+              <strong>${escapeHtml(inv.name)}</strong>
+              <span class="badge">${inv.usedCount} / ${inv.maxPhotos} photos</span>
+              <span class="badge">${inv.active ? "Active" : "Paused"}</span>
+            </div>
+          </div>
+          <div class="invite-actions">
+            <button type="button" class="btn btn-sm btn-primary" data-copy-link="${escapeHtml(shareUrl)}">Copy Link</button>
+            <button type="button" class="btn btn-sm" data-edit-limit="${inv.id}">Limit (${inv.maxPhotos})</button>
+            <button type="button" class="btn btn-sm" data-toggle-invite="${inv.id}">${inv.active ? "Pause" : "Resume"}</button>
+            <button type="button" class="btn btn-sm btn-danger" data-delete-invite="${inv.id}">Delete</button>
+          </div>
+        `;
+
+        row.querySelector("[data-copy-link]").addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(shareUrl);
+            showToast(`Copied invite link for ${inv.name}`);
+          } catch (_) {
+            prompt("Copy this invite link:", shareUrl);
+          }
+        });
+
+        row.querySelector("[data-edit-limit]").addEventListener("click", async () => {
+          const val = prompt(`Max photos for ${inv.name} (1–200):`, String(inv.maxPhotos));
+          if (val === null) return;
+          const n = Number(val);
+          if (!Number.isInteger(n) || n < 1 || n > 200) {
+            showToast("Enter a whole number between 1 and 200");
+            return;
+          }
+          try {
+            await api(`/api/invites/${encodeURIComponent(inv.id)}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ maxPhotos: n }),
+            });
+            await refreshInvites();
+            showToast(`Limit updated to ${n}`);
+          } catch (err) {
+            showToast(`Failed: ${err.message}`);
+          }
+        });
+
+        row.querySelector("[data-toggle-invite]").addEventListener("click", async () => {
+          try {
+            await api(`/api/invites/${encodeURIComponent(inv.id)}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ active: !inv.active }),
+            });
+            await refreshInvites();
+            showToast(inv.active ? "Invite paused" : "Invite resumed");
+          } catch (err) {
+            showToast(`Failed: ${err.message}`);
+          }
+        });
+
+        row.querySelector("[data-delete-invite]").addEventListener("click", async () => {
+          if (!confirm(`Delete ${inv.name}'s invite link? Their existing photos will stay on your frame.`)) return;
+          try {
+            await api(`/api/invites/${encodeURIComponent(inv.id)}`, { method: "DELETE" });
+            await refreshInvites();
+            showToast("Invite deleted (photos kept)");
+          } catch (err) {
+            showToast(`Failed: ${err.message}`);
+          }
+        });
+
+        list.appendChild(row);
+      });
+    } catch (_) {}
   }
 
   async function movePhoto(index, delta) {
@@ -344,6 +442,33 @@
     });
 
     $("cfg-showPhotoOverlay").addEventListener("change", syncOverlayToggleState);
+
+    // Create guest invite
+    $("invite-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = $("invite-name").value.trim();
+      const maxPhotos = Number($("invite-max").value);
+      if (!name || !maxPhotos) return;
+      try {
+        const inv = await api("/api/invites", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, maxPhotos }),
+        });
+        $("invite-form").reset();
+        $("invite-max").value = "5";
+        await refreshInvites();
+        const url = `${window.location.origin}/invite/${inv.code}`;
+        try {
+          await navigator.clipboard.writeText(url);
+          showToast(`Invite created & link copied for ${inv.name}`);
+        } catch (_) {
+          showToast(`Invite created for ${inv.name}`);
+        }
+      } catch (err) {
+        showToast(`Invite failed: ${err.message}`);
+      }
+    });
 
     // Save config
     $("config-form").addEventListener("submit", async (e) => {
