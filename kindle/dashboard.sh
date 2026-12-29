@@ -15,6 +15,7 @@ LOCAL_DIRTY="$STATE_DIR/local_dirty"
 LAST_SYNC_AT_FILE="$STATE_DIR/last_sync_at"
 DASH_PNG="$CACHE_DIR/dashboard.png"
 MSG_PNG="$CACHE_DIR/messages.png"
+WEATHER_PNG="$CACHE_DIR/weather.png"
 MSG_TXT="$STATE_DIR/messages.txt"
 LOG_FILE="$BASE_DIR/kindleframe.log"
 EIPS_BIN="/usr/sbin/eips"
@@ -22,6 +23,8 @@ EIPS_BIN="/usr/sbin/eips"
 CURRENT_VIEW="dashboard"
 MSG_PAGE=0
 MSG_TOTAL_PAGES=1
+WEATHER_CITY_IDX=0
+WEATHER_CITY_COUNT=1
 NOTES_CHANGED=0
 ROW0_ID="" ; ROW0_READ=0
 ROW1_ID="" ; ROW1_READ=0
@@ -117,6 +120,7 @@ load_state() {
                 WEATHER_LOW) WEATHER_LOW="$f2" ;;
                 WEATHER_CONDITION) WEATHER_CONDITION="$f2" ;;
                 WEATHER_LOCATION) WEATHER_LOCATION="$f2" ;;
+                WEATHER_CITY_COUNT) WEATHER_CITY_COUNT="$f2" ;;
                 NOTE_TEXT) NOTE_TEXT="$f2" ;;
                 NOTE_AUTHOR) NOTE_AUTHOR="$f2" ;;
                 NOTE_CREATED_AT) NOTE_CREATED_AT="$f2" ;;
@@ -255,6 +259,33 @@ draw_messages_screen() {
     else
         "$EIPS_BIN" -f -c
         "$EIPS_BIN" 2 10 "Messages unavailable (offline)"
+        "$EIPS_BIN" 2 34 "[ <- DASHBOARD ]"
+    fi
+}
+
+draw_weather_screen() {
+    FULL_FLASH="${1:-0}"
+    FORCE_REFRESH="${2:-0}"
+
+    if kf_curl --connect-timeout 6 --max-time 12 \
+        "${SERVER_URL}/api/kindle/weather.png?city=${WEATHER_CITY_IDX}&refresh=${FORCE_REFRESH}" \
+        -o "${WEATHER_PNG}.tmp" 2>>"$LOG_FILE"; then
+        mv "${WEATHER_PNG}.tmp" "$WEATHER_PNG"
+    else
+        rm -f "${WEATHER_PNG}.tmp"
+    fi
+
+    if [ -s "$WEATHER_PNG" ]; then
+        if [ "$FULL_FLASH" = "1" ]; then
+            "$EIPS_BIN" -f -c
+            sleep 1
+            "$EIPS_BIN" -f -g "$WEATHER_PNG"
+        else
+            "$EIPS_BIN" -g "$WEATHER_PNG"
+        fi
+    else
+        "$EIPS_BIN" -f -c
+        "$EIPS_BIN" 2 10 "10-day weather unavailable (offline)"
         "$EIPS_BIN" 2 34 "[ <- DASHBOARD ]"
     fi
 }
@@ -449,6 +480,39 @@ handle_messages_tap() {
     fi
 }
 
+handle_weather_tap() {
+    X="$1"
+    Y="$2"
+    log "Weather tap at x=$X y=$Y"
+
+    # Bottom bar (y: 855..960): Refresh / Back to Dashboard
+    if [ "$Y" -ge 855 ] && [ "$Y" -le 960 ]; then
+        if [ "$X" -ge 379 ]; then
+            flash_feedback "Returning to Dashboard..."
+            CURRENT_VIEW="dashboard"
+            draw_dashboard 1 0
+            return
+        else
+            flash_feedback "Refreshing 10-day forecast..."
+            draw_weather_screen 0 1
+            return
+        fi
+    fi
+
+    # City Switcher Row (y: 775..850) when multiple cities are configured
+    if [ "${WEATHER_CITY_COUNT:-1}" -gt 1 ] && [ "$Y" -ge 775 ] && [ "$Y" -le 850 ]; then
+        if [ "$X" -lt 260 ]; then
+            flash_feedback "Loading previous city..."
+            WEATHER_CITY_IDX=$(( (WEATHER_CITY_IDX - 1 + WEATHER_CITY_COUNT) % WEATHER_CITY_COUNT ))
+            draw_weather_screen 0 0
+        elif [ "$X" -ge 490 ]; then
+            flash_feedback "Loading next city..."
+            WEATHER_CITY_IDX=$(( (WEATHER_CITY_IDX + 1) % WEATHER_CITY_COUNT ))
+            draw_weather_screen 0 0
+        fi
+    fi
+}
+
 handle_tap() {
     X="$1"
     Y="$2"
@@ -456,7 +520,20 @@ handle_tap() {
         handle_messages_tap "$X" "$Y"
         return
     fi
+    if [ "$CURRENT_VIEW" = "weather" ]; then
+        handle_weather_tap "$X" "$Y"
+        return
+    fi
     log "Tap at x=$X y=$Y"
+
+    # Weather card (y: 250..375) -> open on-demand 10-day multi-city Weather screen
+    if [ "$DW_WEATHER" = "1" ] && [ "$Y" -ge 250 ] && [ "$Y" -le 375 ]; then
+        flash_feedback "Loading 10-day weather..."
+        CURRENT_VIEW="weather"
+        WEATHER_CITY_IDX=0
+        draw_weather_screen 1 0
+        return
+    fi
 
     # Messages card (y: 385..520) -> open dedicated Messages screen
     if [ "$DW_NOTES" = "1" ] && [ "$Y" -ge 385 ] && [ "$Y" -le 520 ]; then

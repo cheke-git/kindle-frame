@@ -8,6 +8,9 @@ from PIL import Image
 
 from server.app import create_app
 from server.auth import AuthConfig
+from server.dashboard_renderer import render_weather_png
+from server.models import FrameConfig
+from server.weather import DailyForecastItem, WeatherForecast
 
 
 def _make_sample_jpeg(width: int = 1600, height: int = 1200) -> bytes:
@@ -489,6 +492,75 @@ def test_guest_invites_quota_isolation_and_priority_flag(tmp_path: Path) -> None
     assert guest.get(f"/api/invite/{code}").status_code == 404
     remaining_ids = [p["id"] for p in admin.get("/api/manifest.json").json()["photos"]]
     assert g2_id in remaining_ids
+
+
+def test_multicity_10day_weather_endpoint_and_renderer(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+
+    # Configure multiple cities (including a duplicate of primary that should deduplicate)
+    patch = client.patch(
+        "/api/config",
+        json={
+            "weatherLocation": "New Haven, CT",
+            "weatherLocations": ["Miami, FL", "Tokyo, Japan", "new haven, ct"],
+        },
+    )
+    assert patch.status_code == 200
+    assert patch.json()["config"]["weatherLocations"] == ["Miami, FL", "Tokyo, Japan", "new haven, ct"]
+
+    # sync.txt reports deduplicated WEATHER_CITY_COUNT = 3
+    sync_txt = client.get("/api/kindle/sync.txt").text
+    assert "KV\tWEATHER_CITY_COUNT\t3" in sync_txt
+
+    # /api/kindle/weather.png returns valid 758x1024 grayscale PNG for any city index (even offline)
+    for idx in (0, 1, 2, 5):
+        resp = client.get("/api/kindle/weather.png", params={"city": idx})
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "image/png"
+        with Image.open(io.BytesIO(resp.content)) as img:
+            assert img.size == (758, 1024)
+            assert img.mode == "L"
+
+    # Full populated 10-day forecast renders cleanly with icons & temperature range bars
+    codes = [0, 2, 3, 45, 61, 73, 95, 1, 80, 0]
+    days = [
+        DailyForecastItem(
+            date=f"2026-12-{20 + i:02d}",
+            weather_code=codes[i],
+            condition="Clear" if codes[i] == 0 else "Rain",
+            high_f=40 + i,
+            low_f=25 + i,
+            high_c=4 + i,
+            low_c=-4 + i,
+            precip_prob=i * 10,
+            uv_max=2.5,
+        )
+        for i in range(10)
+    ]
+    fc = WeatherForecast(
+        location="Miami, FL",
+        resolved_name="Miami, Florida",
+        available=True,
+        weather_code=2,
+        condition="Partly Cloudy",
+        temp_f=74,
+        temp_c=23,
+        feels_like_f=76,
+        feels_like_c=24,
+        humidity=68,
+        wind_mph=11,
+        wind_kmh=18,
+        uv_max=6.2,
+        sunrise="07:04",
+        sunset="17:42",
+        days=days,
+        fetched_at="22:15 UTC",
+    )
+    png_bytes = render_weather_png(FrameConfig(), fc, city_index=1, total_cities=3)
+    with Image.open(io.BytesIO(png_bytes)) as img:
+        assert img.size == (758, 1024)
+        assert img.mode == "L"
+
 
 
 

@@ -203,8 +203,12 @@
           <fieldset class="group">
             <legend>Weather, Time & Power</legend>
             <label class="field">
-              <span>Weather Location</span>
+              <span>Primary Weather Location</span>
               <input id="cfg-weatherLocation" type="text" placeholder="e.g., New Haven, CT" maxlength="120" required />
+            </label>
+            <label class="field">
+              <span>Additional Weather Cities (optional, one per line — swipe/tap on Kindle 10-Day screen)</span>
+              <textarea id="cfg-weatherLocations" rows="2" placeholder="e.g.&#10;Miami, FL&#10;Tokyo, Japan"></textarea>
             </label>
             <div class="row-2">
               <label class="field">

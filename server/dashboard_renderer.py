@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import math
 import textwrap
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Optional
 from PIL import Image, ImageDraw, ImageFont
 
 from .models import FrameConfig, Note, WeatherInfo
+from .weather import WeatherForecast
 
 WIDTH = 758
 HEIGHT = 1024
@@ -180,12 +182,16 @@ def render_dashboard_png(
         sub = f"{'Charging · ' if charging else ''}Synced {last_sync}"
         draw.text((box[0] + 20, box[1] + 98), sub, font=f_small, fill=TEXT_MUTED)
 
-    # Row 2: Weather Card (y: 255..370)
+    # Row 2: Weather Card (y: 255..370 — tappable for 10-day multi-city forecast!)
     if dw.weather:
         wbox = (32, 255, WIDTH - 32, 370)
         draw.rounded_rectangle(wbox, radius=18, fill=BG_CARD, outline=BORDER_LIGHT, width=2)
         loc_title = f"WEATHER · {weather.location.upper()}" if weather.location else "WEATHER"
-        draw.text((52, 269), loc_title[:48], font=f_label, fill=TEXT_MUTED)
+        draw.text((52, 269), loc_title[:34], font=f_label, fill=TEXT_MUTED)
+
+        w_hint = "10-day →"
+        whb = draw.textbbox((0, 0), w_hint, font=f_label)
+        draw.text((WIDTH - 52 - (whb[2] - whb[0]), 269), w_hint, font=f_label, fill=TEXT_INK)
 
         temp_val = weather.tempC if config.tempUnit == "C" else weather.tempF
         high_val = weather.highC if config.tempUnit == "C" else weather.highF
@@ -197,7 +203,7 @@ def render_dashboard_png(
             if high_val is not None and low_val is not None:
                 draw.text((210, 334), f"High {high_val}°  ·  Low {low_val}°", font=f_small, fill=TEXT_MUTED)
         else:
-            draw.text((52, 304), "Weather unavailable (offline)", font=f_body, fill=TEXT_MUTED)
+            draw.text((52, 304), "Weather unavailable (tap to retry)", font=f_body, fill=TEXT_MUTED)
 
     # Row 3: Messages / Latest Unread Note Card (y: 390..515 — tappable to open Messages!)
     if dw.notes:
@@ -594,6 +600,224 @@ def render_messages_png(
         f_small,
         fill=TEXT_MUTED,
     )
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def _format_hhmm(hhmm: str, time_format: str) -> str:
+    if not hhmm or ":" not in hhmm:
+        return "--:--"
+    if time_format == "24h":
+        return hhmm
+    try:
+        h, m = map(int, hhmm.split(":", 1))
+        suffix = "AM" if h < 12 else "PM"
+        h12 = h % 12 or 12
+        return f"{h12}:{m:02d}{suffix}"
+    except ValueError:
+        return hhmm
+
+
+def _draw_weather_icon(draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, code: int) -> None:
+    """Draw a crisp monochrome E-Ink weather glyph centered at (cx, cy)."""
+    lw = max(2, r // 9)
+
+    def draw_sun(sx: int, sy: int, sr: int) -> None:
+        draw.ellipse((sx - sr, sy - sr, sx + sr, sy + sr), fill=WHITE, outline=BLACK, width=lw)
+        for deg in range(0, 360, 45):
+            rad = math.radians(deg)
+            x0 = sx + int(math.cos(rad) * (sr + 3))
+            y0 = sy + int(math.sin(rad) * (sr + 3))
+            x1 = sx + int(math.cos(rad) * (sr + max(4, sr // 2)))
+            y1 = sy + int(math.sin(rad) * (sr + max(4, sr // 2)))
+            draw.line((x0, y0, x1, y1), fill=BLACK, width=lw)
+
+    def draw_cloud(kx: int, ky: int, kr: int, dark: bool = False) -> None:
+        fill_c = 187 if dark else WHITE
+        draw.ellipse((kx - kr, ky - kr // 3, kx - kr // 5, ky + kr // 2), fill=fill_c, outline=BLACK, width=lw)
+        draw.ellipse((kx - kr // 2, ky - kr * 2 // 3, kx + kr // 2, ky + kr // 3), fill=fill_c, outline=BLACK, width=lw)
+        draw.ellipse((kx + kr // 6, ky - kr // 3, kx + kr, ky + kr // 2), fill=fill_c, outline=BLACK, width=lw)
+        draw.rectangle((kx - kr * 2 // 3, ky - kr // 8, kx + kr * 2 // 3, ky + kr // 2), fill=fill_c)
+        draw.line((kx - kr * 2 // 3, ky + kr // 2, kx + kr * 2 // 3, ky + kr // 2), fill=BLACK, width=lw)
+
+    if code in (0, 1):
+        draw_sun(cx, cy, r * 2 // 5)
+    elif code == 2:
+        draw_sun(cx - r // 4, cy - r // 4, r // 3)
+        draw_cloud(cx + r // 8, cy + r // 6, r * 2 // 3)
+    elif code == 3:
+        draw_cloud(cx, cy, r * 3 // 4)
+    elif code in (45, 48):
+        for off in (-r // 2, 0, r // 2):
+            draw.line((cx - r * 3 // 4, cy + off, cx + r * 3 // 4, cy + off), fill=TEXT_MUTED, width=lw + 1)
+    elif code in (51, 53, 55, 61, 63, 65, 80, 81, 82):
+        draw_cloud(cx, cy - r // 5, r * 2 // 3)
+        for dx in (-r // 3, 0, r // 3):
+            draw.line((cx + dx, cy + r // 3, cx + dx - 3, cy + r * 4 // 5), fill=BLACK, width=lw)
+    elif code in (71, 73, 75, 77, 85, 86):
+        draw_cloud(cx, cy - r // 5, r * 2 // 3)
+        for dx in (-r // 3, 0, r // 3):
+            draw.ellipse((cx + dx - 2, cy + r // 2 - 2, cx + dx + 2, cy + r // 2 + 2), fill=BLACK)
+    elif code in (95, 96, 99):
+        draw_cloud(cx, cy - r // 4, r * 2 // 3, dark=True)
+        bolt = [
+            (cx + 2, cy + r // 8),
+            (cx - 5, cy + r // 2),
+            (cx + 1, cy + r // 2),
+            (cx - 3, cy + r * 4 // 5),
+        ]
+        draw.line(bolt, fill=BLACK, width=lw + 1)
+    else:
+        draw_cloud(cx, cy, r * 2 // 3)
+
+
+def render_weather_png(
+    config: FrameConfig,
+    forecast: WeatherForecast,
+    city_index: int = 0,
+    total_cities: int = 1,
+) -> bytes:
+    """Render a crisp 758x1024 10-day multi-city E-Ink Weather screen."""
+    img = Image.new("L", (WIDTH, HEIGHT), WHITE)
+    draw = ImageDraw.Draw(img)
+
+    f_badge = _load_font(18, bold=True)
+    f_label = _load_font(14, bold=True)
+    f_hero = _load_font(54, bold=True)
+    f_med = _load_font(22, bold=True)
+    f_stat = _load_font(20, bold=True)
+    f_row = _load_font(19, bold=True)
+    f_row_muted = _load_font(17, bold=False)
+    f_btn = _load_font(20, bold=True)
+    f_small = _load_font(16, bold=False)
+
+    unit = config.tempUnit
+    title_text = forecast.resolved_name or forecast.location or "Weather"
+    f_t = _fit_font(draw, title_text, WIDTH - 190, start_size=28, min_size=20, bold=True)
+    draw.text((32, 26), title_text, font=f_t, fill=TEXT_INK)
+
+    badge_txt = f"{city_index + 1} / {total_cities}" if total_cities > 1 else "10-Day"
+    bb = draw.textbbox((0, 0), badge_txt, font=f_badge)
+    bw = (bb[2] - bb[0]) + 26
+    bbox = (WIDTH - 32 - bw, 26, WIDTH - 32, 62)
+    draw.rounded_rectangle(bbox, radius=18, fill=BG_CARD, outline=BORDER_LIGHT, width=2)
+    _draw_centered_text(draw, bbox, badge_txt, f_badge, fill=TEXT_INK)
+    draw.line((32, 76, WIDTH - 32, 76), fill=BORDER_LIGHT, width=2)
+
+    if not forecast.available:
+        _draw_centered_text(
+            draw,
+            (32, 220, WIDTH - 32, 460),
+            f"Weather unavailable for\n{title_text}\n\nTap Refresh to retry.",
+            f_med,
+            fill=TEXT_MUTED,
+        )
+    else:
+        # Hero Current Conditions Card (y: 90..248)
+        hbox = (32, 90, WIDTH - 32, 248)
+        draw.rounded_rectangle(hbox, radius=18, fill=BG_CARD, outline=BORDER_DARK, width=2)
+
+        _draw_weather_icon(draw, 86, 152, 34, forecast.weather_code)
+        cur_t = forecast.temp_c if unit == "C" else forecast.temp_f
+        feels_t = forecast.feels_like_c if unit == "C" else forecast.feels_like_f
+        draw.text((134, 108), f"{cur_t}°{unit}", font=f_hero, fill=TEXT_INK)
+        draw.text((136, 174), forecast.condition, font=f_med, fill=TEXT_INK)
+        draw.text((136, 206), f"Feels like {feels_t}°{unit}", font=f_row_muted, fill=TEXT_MUTED)
+
+        # Right-side 2x2 stats grid
+        draw.line((402, 108, 402, 232), fill=BORDER_LIGHT, width=2)
+        hum_str = f"{forecast.humidity}%" if forecast.humidity is not None else "--"
+        wind_val = forecast.wind_kmh if unit == "C" else forecast.wind_mph
+        wind_unit = "km/h" if unit == "C" else "mph"
+        wind_str = f"{wind_val} {wind_unit}" if wind_val is not None else "--"
+        uv_str = f"{forecast.uv_max:.1f}" if forecast.uv_max is not None else "--"
+        sr = _format_hhmm(forecast.sunrise, config.timeFormat)
+        ss = _format_hhmm(forecast.sunset, config.timeFormat)
+
+        draw.text((422, 106), "HUMIDITY", font=f_label, fill=TEXT_MUTED)
+        draw.text((422, 126), hum_str, font=f_stat, fill=TEXT_INK)
+
+        draw.text((572, 106), "WIND", font=f_label, fill=TEXT_MUTED)
+        draw.text((572, 126), wind_str, font=f_stat, fill=TEXT_INK)
+
+        draw.text((422, 174), "UV MAX", font=f_label, fill=TEXT_MUTED)
+        draw.text((422, 194), uv_str, font=f_stat, fill=TEXT_INK)
+
+        draw.text((572, 174), "SUNRISE / SET", font=f_label, fill=TEXT_MUTED)
+        draw.text((572, 194), f"{sr}", font=f_small, fill=TEXT_INK)
+        draw.text((572, 214), f"{ss}", font=f_small, fill=TEXT_MUTED)
+
+        # 10-Day Forecast List (y: 266..766 -> 10 rows x 50px)
+        days = forecast.days[:10]
+        if days:
+            all_lows = [d.low_c if unit == "C" else d.low_f for d in days]
+            all_highs = [d.high_c if unit == "C" else d.high_f for d in days]
+            span_min = min(all_lows)
+            span_max = max(all_highs)
+            span = max(1, span_max - span_min)
+
+            for idx, day in enumerate(days):
+                ry = 266 + idx * 50
+                if idx > 0:
+                    draw.line((32, ry, WIDTH - 32, ry), fill=224, width=1)
+
+                if idx == 0:
+                    day_lbl = "Today"
+                else:
+                    try:
+                        dt = datetime.strptime(day.date, "%Y-%m-%d")
+                        day_lbl = dt.strftime("%a %d")
+                    except ValueError:
+                        day_lbl = day.date[-5:]
+                draw.text((36, ry + 14), day_lbl, font=f_row, fill=TEXT_INK)
+
+                _draw_weather_icon(draw, 152, ry + 25, 16, day.weather_code)
+
+                cond_short = day.condition[:15]
+                draw.text((186, ry + 15), cond_short, font=f_row_muted, fill=TEXT_INK)
+                if day.precip_prob >= 15:
+                    draw.text((374, ry + 15), f"{day.precip_prob}%", font=f_row, fill=TEXT_MUTED)
+
+                lo = day.low_c if unit == "C" else day.low_f
+                hi = day.high_c if unit == "C" else day.high_f
+                lo_str = f"{lo}°"
+                hi_str = f"{hi}°"
+                lob = draw.textbbox((0, 0), lo_str, font=f_row_muted)
+                draw.text((492 - (lob[2] - lob[0]), ry + 15), lo_str, font=f_row_muted, fill=TEXT_MUTED)
+
+                # Range bar (x: 506..654, width=148)
+                bar_x0, bar_x1 = 506, 654
+                bar_y0, bar_y1 = ry + 20, ry + 30
+                draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=5, fill=224)
+                fx0 = bar_x0 + int((lo - span_min) / span * (bar_x1 - bar_x0))
+                fx1 = bar_x0 + int((hi - span_min) / span * (bar_x1 - bar_x0))
+                if fx1 - fx0 < 10:
+                    fx1 = min(bar_x1, fx0 + 10)
+                draw.rounded_rectangle((fx0, bar_y0, fx1, bar_y1), radius=5, fill=BLACK)
+
+                draw.text((668, ry + 14), hi_str, font=f_row, fill=TEXT_INK)
+
+    # City Switcher Row (y: 782..842) when multiple cities are configured
+    if total_cities > 1:
+        _draw_button(draw, (32, 782, 236, 842), "← Prev City", font_main=f_btn)
+        dot_gap = 20
+        total_w = (total_cities - 1) * dot_gap
+        start_x = (WIDTH - total_w) // 2
+        for i in range(total_cities):
+            cx = start_x + i * dot_gap
+            r = 6 if i == city_index else 4
+            fill = BLACK if i == city_index else 187
+            draw.ellipse((cx - r, 812 - r, cx + r, 812 + r), fill=fill)
+        _draw_button(draw, (522, 782, 726, 842), "Next City →", font_main=f_btn)
+
+    # Bottom Action Bar (y: 860..948)
+    _draw_button(draw, (32, 860, 368, 948), "Refresh", font_main=f_btn)
+    _draw_button(draw, (390, 860, 726, 948), "← Dashboard", primary=True, font_main=f_btn)
+
+    footer = f"Updated {forecast.fetched_at} · Open-Meteo" if forecast.fetched_at else "Open-Meteo 10-Day Forecast"
+    _draw_centered_text(draw, (32, 966, WIDTH - 32, 1002), footer, f_small, fill=TEXT_MUTED)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)

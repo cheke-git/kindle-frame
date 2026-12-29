@@ -260,6 +260,7 @@ if [ "$ONLINE" -eq 1 ]; then
         base=$(basename "$f")
         [ "$base" = "dashboard.png" ] && continue
         [ "$base" = "messages.png" ] && continue
+        [ "$base" = "weather.png" ] && continue
         [ "$base" = "overlay.png" ] && continue
         [ "$base" = "note_card.png" ] && continue
         if ! grep -Fq "$base" "$KEEP_LIST"; then

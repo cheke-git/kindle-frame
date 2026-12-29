@@ -21,6 +21,7 @@ from .dashboard_renderer import (
     render_messages_png,
     render_note_card_png,
     render_overlay_png,
+    render_weather_png,
 )
 
 from .image_optimizer import PRESETS, preview_photo_for_pw2
@@ -152,6 +153,18 @@ def create_app(
         has_ov, _, _, ov_x, ov_y = get_overlay_geometry(cfg, w, n)
         has_nc, _, _, nc_x, nc_y = get_note_card_geometry(cfg, n)
 
+        def _all_weather_cities(c: FrameConfig) -> list[str]:
+            seen: set[str] = set()
+            cities: list[str] = []
+            for raw_city in [c.weatherLocation, *c.weatherLocations]:
+                cleaned = raw_city.strip()
+                if cleaned and cleaned.lower() not in seen:
+                    seen.add(cleaned.lower())
+                    cities.append(cleaned)
+            return cities or ["New Haven, CT"]
+
+        city_count = len(_all_weather_cities(cfg))
+
         lines = [
             f"KV\tUPDATED_AT\t{clean(manifest.updatedAt)}",
             f"KV\tCONFIG_UPDATED_AT\t{clean(manifest.configUpdatedAt)}",
@@ -185,6 +198,7 @@ def create_app(
             f"KV\tWEATHER_LOW\t{clean(low_val)}",
             f"KV\tWEATHER_CONDITION\t{clean(w.condition)}",
             f"KV\tWEATHER_LOCATION\t{clean(w.location)}",
+            f"KV\tWEATHER_CITY_COUNT\t{city_count}",
             f"KV\tNOTE_ID\t{clean(n.id if n else '')}",
             f"KV\tNOTE_TEXT\t{clean(n.text if n else '')}",
             f"KV\tNOTE_AUTHOR\t{clean(n.author if n else '')}",
@@ -235,6 +249,38 @@ def create_app(
             last_sync=lastSync,
             unread_count=manifest.dashboard.unreadCount,
             total_notes=len(manifest.dashboard.notes),
+        )
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/kindle/weather.png", dependencies=[Depends(require_auth)])
+    def get_kindle_weather_png(
+        city: int = Query(default=0, ge=0),
+        refresh: int = Query(default=0),
+    ) -> Response:
+        """Render the on-demand 758x1024 10-day multi-city E-Ink Weather screen."""
+        manifest = _build_manifest()
+        cfg = manifest.config
+        seen: set[str] = set()
+        cities: list[str] = []
+        for raw_city in [cfg.weatherLocation, *cfg.weatherLocations]:
+            cleaned = raw_city.strip()
+            if cleaned and cleaned.lower() not in seen:
+                seen.add(cleaned.lower())
+                cities.append(cleaned)
+        if not cities:
+            cities = ["New Haven, CT"]
+
+        idx = city % len(cities)
+        forecast = weather_service.get_10day_forecast(cities[idx], force_refresh=bool(refresh))
+        png_bytes = render_weather_png(
+            config=cfg,
+            forecast=forecast,
+            city_index=idx,
+            total_cities=len(cities),
         )
         return Response(
             content=png_bytes,

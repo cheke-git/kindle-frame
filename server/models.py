@@ -42,6 +42,7 @@ class FrameConfig(BaseModel):
     timeFormat: Literal["12h", "24h"] = "12h"
     tempUnit: Literal["F", "C"] = "F"
     weatherLocation: str = Field(default="New Haven, CT", min_length=1, max_length=120)
+    weatherLocations: list[str] = Field(default_factory=list, max_length=8)
     dashboardWidgets: DashboardWidgetsConfig = Field(default_factory=DashboardWidgetsConfig)
 
 
@@ -72,6 +73,7 @@ class ConfigPatch(BaseModel):
     timeFormat: Optional[Literal["12h", "24h"]] = None
     tempUnit: Optional[Literal["F", "C"]] = None
     weatherLocation: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    weatherLocations: Optional[list[str]] = Field(default=None, max_length=8)
     dashboardWidgets: Optional[DashboardWidgetsPatch] = None
 
 

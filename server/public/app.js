@@ -171,6 +171,7 @@
     $("cfg-dw-photoControls").checked = cfg.dashboardWidgets.photoControls;
 
     $("cfg-weatherLocation").value = cfg.weatherLocation;
+    $("cfg-weatherLocations").value = (cfg.weatherLocations || []).join("\n");
     $("cfg-tempUnit").value = cfg.tempUnit;
     $("cfg-timeFormat").value = cfg.timeFormat;
     $("cfg-powerMode").value = cfg.powerMode;
@@ -494,6 +495,11 @@
           photoControls: $("cfg-dw-photoControls").checked,
         },
         weatherLocation: $("cfg-weatherLocation").value.trim(),
+        weatherLocations: $("cfg-weatherLocations").value
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 8),
         tempUnit: $("cfg-tempUnit").value,
         timeFormat: $("cfg-timeFormat").value,
         powerMode: $("cfg-powerMode").value,
