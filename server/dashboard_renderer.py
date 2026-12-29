@@ -715,19 +715,31 @@ def render_weather_png(
             fill=TEXT_MUTED,
         )
     else:
-        # Hero Current Conditions Card (y: 90..248)
-        hbox = (32, 90, WIDTH - 32, 248)
+        # Hero Current Conditions Card (y: 90..252)
+        hbox = (32, 90, WIDTH - 32, 252)
         draw.rounded_rectangle(hbox, radius=18, fill=BG_CARD, outline=BORDER_DARK, width=2)
 
-        _draw_weather_icon(draw, 86, 152, 34, forecast.weather_code)
+        # Small inverted (black pill, white text) "NOW" badge above the big temp
+        now_pill = (136, 102, 188, 122)
+        draw.rounded_rectangle(now_pill, radius=6, fill=BLACK)
+        _draw_centered_text(draw, now_pill, "NOW", f_label, fill=WHITE)
+
+        _draw_weather_icon(draw, 84, 164, 34, forecast.weather_code)
         cur_t = forecast.temp_c if unit == "C" else forecast.temp_f
         feels_t = forecast.feels_like_c if unit == "C" else forecast.feels_like_f
-        draw.text((134, 108), f"{cur_t}°{unit}", font=f_hero, fill=TEXT_INK)
-        draw.text((136, 174), forecast.condition, font=f_med, fill=TEXT_INK)
-        draw.text((136, 206), f"Feels like {feels_t}°{unit}", font=f_row_muted, fill=TEXT_MUTED)
+        draw.text((134, 122), f"{cur_t}°{unit}", font=f_hero, fill=TEXT_INK)
+        draw.text((136, 184), forecast.condition, font=f_med, fill=TEXT_INK)
+        if forecast.days:
+            d0 = forecast.days[0]
+            hi0 = d0.high_c if unit == "C" else d0.high_f
+            lo0 = d0.low_c if unit == "C" else d0.low_f
+            sub_meta = f"Feels {feels_t}° · H:{hi0}° L:{lo0}°"
+        else:
+            sub_meta = f"Feels like {feels_t}°{unit}"
+        draw.text((136, 214), sub_meta, font=f_row_muted, fill=TEXT_MUTED)
 
         # Right-side 2x2 stats grid
-        draw.line((402, 108, 402, 232), fill=BORDER_LIGHT, width=2)
+        draw.line((402, 108, 402, 236), fill=BORDER_LIGHT, width=2)
         hum_str = f"{forecast.humidity}%" if forecast.humidity is not None else "--"
         wind_val = forecast.wind_kmh if unit == "C" else forecast.wind_mph
         wind_unit = "km/h" if unit == "C" else "mph"
@@ -736,20 +748,25 @@ def render_weather_png(
         sr = _format_hhmm(forecast.sunrise, config.timeFormat)
         ss = _format_hhmm(forecast.sunset, config.timeFormat)
 
-        draw.text((422, 106), "HUMIDITY", font=f_label, fill=TEXT_MUTED)
-        draw.text((422, 126), hum_str, font=f_stat, fill=TEXT_INK)
+        draw.text((422, 108), "HUMIDITY", font=f_label, fill=TEXT_MUTED)
+        draw.text((422, 128), hum_str, font=f_stat, fill=TEXT_INK)
 
-        draw.text((572, 106), "WIND", font=f_label, fill=TEXT_MUTED)
-        draw.text((572, 126), wind_str, font=f_stat, fill=TEXT_INK)
+        draw.text((572, 108), "WIND", font=f_label, fill=TEXT_MUTED)
+        draw.text((572, 128), wind_str, font=f_stat, fill=TEXT_INK)
 
-        draw.text((422, 174), "UV MAX", font=f_label, fill=TEXT_MUTED)
-        draw.text((422, 194), uv_str, font=f_stat, fill=TEXT_INK)
+        draw.text((422, 176), "UV MAX", font=f_label, fill=TEXT_MUTED)
+        draw.text((422, 196), uv_str, font=f_stat, fill=TEXT_INK)
 
-        draw.text((572, 174), "SUNRISE / SET", font=f_label, fill=TEXT_MUTED)
-        draw.text((572, 194), f"{sr}", font=f_small, fill=TEXT_INK)
-        draw.text((572, 214), f"{ss}", font=f_small, fill=TEXT_MUTED)
+        draw.text((572, 176), "SUNRISE / SET", font=f_label, fill=TEXT_MUTED)
+        draw.text((572, 196), f"{sr}", font=f_small, fill=TEXT_INK)
+        draw.text((572, 216), f"{ss}", font=f_small, fill=TEXT_MUTED)
 
-        # 10-Day Forecast List (y: 266..766 -> 10 rows x 50px)
+        # Section header for 10-day outlook
+        draw.text((36, 264), "10-DAY OUTLOOK", font=f_label, fill=TEXT_MUTED)
+        draw.text((456, 264), "LOW", font=f_label, fill=TEXT_MUTED)
+        draw.text((668, 264), "HIGH", font=f_label, fill=TEXT_MUTED)
+
+        # 10-Day Forecast List (y: 286..766 -> 10 rows x 48px)
         days = forecast.days[:10]
         if days:
             all_lows = [d.low_c if unit == "C" else d.low_f for d in days]
@@ -759,7 +776,7 @@ def render_weather_png(
             span = max(1, span_max - span_min)
 
             for idx, day in enumerate(days):
-                ry = 266 + idx * 50
+                ry = 286 + idx * 48
                 if idx > 0:
                     draw.line((32, ry, WIDTH - 32, ry), fill=224, width=1)
 
@@ -771,25 +788,25 @@ def render_weather_png(
                         day_lbl = dt.strftime("%a %d")
                     except ValueError:
                         day_lbl = day.date[-5:]
-                draw.text((36, ry + 14), day_lbl, font=f_row, fill=TEXT_INK)
+                draw.text((36, ry + 13), day_lbl, font=f_row, fill=TEXT_INK)
 
-                _draw_weather_icon(draw, 152, ry + 25, 16, day.weather_code)
+                _draw_weather_icon(draw, 152, ry + 24, 15, day.weather_code)
 
                 cond_short = day.condition[:15]
-                draw.text((186, ry + 15), cond_short, font=f_row_muted, fill=TEXT_INK)
+                draw.text((186, ry + 14), cond_short, font=f_row_muted, fill=TEXT_INK)
                 if day.precip_prob >= 15:
-                    draw.text((374, ry + 15), f"{day.precip_prob}%", font=f_row, fill=TEXT_MUTED)
+                    draw.text((374, ry + 14), f"{day.precip_prob}%", font=f_row, fill=TEXT_MUTED)
 
                 lo = day.low_c if unit == "C" else day.low_f
                 hi = day.high_c if unit == "C" else day.high_f
                 lo_str = f"{lo}°"
                 hi_str = f"{hi}°"
                 lob = draw.textbbox((0, 0), lo_str, font=f_row_muted)
-                draw.text((492 - (lob[2] - lob[0]), ry + 15), lo_str, font=f_row_muted, fill=TEXT_MUTED)
+                draw.text((492 - (lob[2] - lob[0]), ry + 14), lo_str, font=f_row_muted, fill=TEXT_MUTED)
 
                 # Range bar (x: 506..654, width=148)
                 bar_x0, bar_x1 = 506, 654
-                bar_y0, bar_y1 = ry + 20, ry + 30
+                bar_y0, bar_y1 = ry + 19, ry + 29
                 draw.rounded_rectangle((bar_x0, bar_y0, bar_x1, bar_y1), radius=5, fill=224)
                 fx0 = bar_x0 + int((lo - span_min) / span * (bar_x1 - bar_x0))
                 fx1 = bar_x0 + int((hi - span_min) / span * (bar_x1 - bar_x0))
@@ -797,7 +814,7 @@ def render_weather_png(
                     fx1 = min(bar_x1, fx0 + 10)
                 draw.rounded_rectangle((fx0, bar_y0, fx1, bar_y1), radius=5, fill=BLACK)
 
-                draw.text((668, ry + 14), hi_str, font=f_row, fill=TEXT_INK)
+                draw.text((668, ry + 13), hi_str, font=f_row, fill=TEXT_INK)
 
     # City Switcher Row (y: 782..842) when multiple cities are configured
     if total_cities > 1:
