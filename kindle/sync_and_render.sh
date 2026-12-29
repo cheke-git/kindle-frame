@@ -24,6 +24,7 @@ LOCAL_DIRTY="$STATE_DIR/local_dirty"
 LAST_PHOTO_FILE="$STATE_DIR/last_photo_id"
 SEQ_INDEX_FILE="$STATE_DIR/seq_index"
 PRIORITY_QUEUE="$STATE_DIR/priority_queue"
+ROTATION_BAG="$STATE_DIR/rotation_bag"
 LAST_SYNC_AT_FILE="$STATE_DIR/last_sync_at"
 LOG_FILE="$BASE_DIR/kindleframe.log"
 
@@ -350,20 +351,119 @@ if [ -z "$SEL_ROW" ]; then
         IDX=$(( (IDX % PHOTO_COUNT) + 1 ))
         printf '%s\n' "$IDX" > "$SEQ_INDEX_FILE"
         SELECTED_LINE="$IDX"
+        SEL_ROW=$(sed -n "${SELECTED_LINE}p" "$PHOTO_LIST")
     else
-        SEED=$(date '+%s')
-        ATTEMPTS=0
-        while [ "$ATTEMPTS" -lt 6 ]; do
-            RAND_NUM=$(awk -v s="$((SEED + ATTEMPTS * 31))" -v n="$PHOTO_COUNT" 'BEGIN{srand(s); print int(rand()*n)+1}')
-            CAND_ID=$(sed -n "${RAND_NUM}p" "$PHOTO_LIST" | cut -f1)
-            SELECTED_LINE="$RAND_NUM"
-            if [ "$PHOTO_COUNT" -le 1 ] || [ "$CAND_ID" != "$LAST_ID" ]; then
-                break
+        # --- Shuffle-bag rotation -------------------------------------------
+        # Instead of a memoryless random pick (which lets the same photo repeat
+        # twice in a row while others go unseen for weeks), keep a "bag" of all
+        # current photo IDs, shuffle it once, and pop one per cycle. Stale IDs
+        # (photos removed from the manifest since last cycle) are dropped and
+        # newly uploaded photos are mixed in without re-adding photos already
+        # shown during the current cycle (tracked in rotation_seen).
+        PICKED_ID=""
+        BAG_TMP="$STATE_DIR/rotation_bag.filter"
+        SEEN_FILE="$STATE_DIR/rotation_seen"
+        SHUF_TMP="$STATE_DIR/rotation_bag.shuf"
+
+        # Rebuild the working list: kept bag entries (still in the manifest)
+        # first, then newly added photo IDs not shown yet this cycle.
+        touch "$ROTATION_BAG" "$SEEN_FILE"
+        awk -F'\t' -v pl="$PHOTO_LIST" -v bg="$ROTATION_BAG" -v sn="$SEEN_FILE" '
+            FILENAME==pl { valid[$1]=1; n++; order[n]=$1; next }
+            FILENAME==bg { if (($1 in valid) && !($1 in kept)) { kept[$1]=1; korder[++m]=$1 } next }
+            FILENAME==sn { seen[$1]=1; next }
+            END {
+                t=0
+                for (i=1; i<=m; i++) ids[++t]=korder[i]
+                for (i=1; i<=n; i++) { k=order[i]; if (!(k in kept) && !(k in seen)) ids[++t]=k }
+                # If new photos were mixed in, shuffle the combined list so they
+                # land at spread-out positions instead of queuing at the end
+                if (t > m && t > 1) {
+                    srand()
+                    for (i=t; i>1; i--) { j=int(rand()*i)+1; x=ids[i]; ids[i]=ids[j]; ids[j]=x }
+                }
+                for (i=1; i<=t; i++) print ids[i]
+            }' "$PHOTO_LIST" "$ROTATION_BAG" "$SEEN_FILE" > "$BAG_TMP" 2>/dev/null || : > "$BAG_TMP"
+        BAG_LEFT=$(wc -l < "$BAG_TMP" | tr -d ' ')
+
+        if [ "$BAG_LEFT" -gt 0 ]; then
+            PICKED_ID=$(head -n 1 "$BAG_TMP")
+            SKIP=1
+            if [ "$PICKED_ID" = "$LAST_ID" ]; then
+                if [ "$BAG_LEFT" -gt 1 ]; then
+                    PICKED_ID=$(sed -n '2p' "$BAG_TMP")
+                    SKIP=2
+                elif [ "$PHOTO_COUNT" -gt 1 ]; then
+                    # Only bag entry left is the previous photo but more photos
+                    # exist -> ignore the bag and reshuffle fresh.
+                    PICKED_ID=""
+                fi
             fi
-            ATTEMPTS=$((ATTEMPTS + 1))
-        done
+            if [ -n "$PICKED_ID" ]; then
+                sed -n "$((SKIP + 1)),\$p" "$BAG_TMP" > "${BAG_TMP}.rest" && mv "${BAG_TMP}.rest" "$ROTATION_BAG"
+            fi
+        fi
+
+        if [ -z "$PICKED_ID" ]; then
+            # Bag empty/exhausted: reshuffle all current photo IDs (Fisher-Yates,
+            # single awk pass: head goes to a temp file, the rest straight into
+            # the bag). Seed mixes wall-clock time with urandom entropy so two
+            # reshuffles in the same second don't match. PW2 BusyBox has no od,
+            # only hexdump; the 16-bit value keeps 32-bit shell math safe.
+            SEED=$(date '+%s')
+            ENTROPY=$(/usr/bin/hexdump -n 2 -e '1/2 "%u"' /dev/urandom 2>/dev/null | awk 'END{print $NF}')
+            SEED=$(( (SEED + ${ENTROPY:-0}) % 2147483647 ))
+            cut -f1 "$PHOTO_LIST" > "$STATE_DIR/rotation_ids.tmp"
+            awk -v s="$SEED" -v last="$LAST_ID" -v pickf="$SHUF_TMP" -v bagf="$ROTATION_BAG" '
+                BEGIN { srand(s); n=0 }
+                { n++; ids[n]=$1 }
+                END {
+                    for (i=n; i>1; i--) { j=int(rand()*i)+1; t=ids[i]; ids[i]=ids[j]; ids[j]=t }
+                    # Never hand back the previously shown photo right after a reshuffle
+                    if (n > 1 && last != "" && ids[1] == last) {
+                        j = 2 + int(rand() * (n - 1))
+                        t=ids[1]; ids[1]=ids[j]; ids[j]=t
+                    }
+                    print ids[1] > pickf
+                    for (i=2; i<=n; i++) print ids[i] > bagf
+                    close(pickf); close(bagf)
+                }' "$STATE_DIR/rotation_ids.tmp"
+            PICKED_ID=$(cat "$SHUF_TMP" 2>/dev/null)
+            rm -f "$SHUF_TMP" "$STATE_DIR/rotation_ids.tmp"
+            if [ -n "$PICKED_ID" ]; then
+                : > "$SEEN_FILE"
+                log "Reshuffled rotation bag ($PHOTO_COUNT photos)"
+            fi
+        fi
+        rm -f "$BAG_TMP"
+
+        if [ -n "$PICKED_ID" ]; then
+            SEL_ROW=$(grep -F "${PICKED_ID}${TAB}" "$PHOTO_LIST" | head -n 1)
+            if [ -n "$SEL_ROW" ]; then
+                printf '%s\n' "$PICKED_ID" >> "$SEEN_FILE"
+                BAG_NOW=$(wc -l < "$ROTATION_BAG" 2>/dev/null | tr -d ' ')
+                log "Selected photo $PICKED_ID (rotation bag, ${BAG_NOW:-0} left)"
+            fi
+        fi
+
+        # Fallback: legacy memoryless random pick if the bag logic failed
+        if [ -z "$SEL_ROW" ]; then
+            SELECTED_LINE=1
+            SEED=$(date '+%s')
+            ATTEMPTS=0
+            while [ "$ATTEMPTS" -lt 6 ]; do
+                RAND_NUM=$(awk -v s="$((SEED + ATTEMPTS * 31))" -v n="$PHOTO_COUNT" 'BEGIN{srand(s); print int(rand()*n)+1}')
+                CAND_ID=$(sed -n "${RAND_NUM}p" "$PHOTO_LIST" | cut -f1)
+                SELECTED_LINE="$RAND_NUM"
+                if [ "$PHOTO_COUNT" -le 1 ] || [ "$CAND_ID" != "$LAST_ID" ]; then
+                    break
+                fi
+                ATTEMPTS=$((ATTEMPTS + 1))
+            done
+            SEL_ROW=$(sed -n "${SELECTED_LINE}p" "$PHOTO_LIST")
+            log "Rotation bag unavailable; used legacy random pick"
+        fi
     fi
-    SEL_ROW=$(sed -n "${SELECTED_LINE}p" "$PHOTO_LIST")
 fi
 
 SEL_ID=$(printf '%s' "$SEL_ROW" | cut -f1)
