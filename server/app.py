@@ -191,6 +191,7 @@ def create_app(
             f"KV\tPOWER_MODE\t{cfg.powerMode}",
             f"KV\tSYNC_ON_MANUAL_WAKE\t{1 if cfg.syncOnManualWake else 0}",
             f"KV\tIDLE_SLEEP_SECONDS\t{cfg.idleSleepSeconds}",
+            f"KV\tDASHBOARD_BRIGHTNESS\t{cfg.dashboardBrightness}",
             f"KV\tTIME_FORMAT\t{cfg.timeFormat}",
             f"KV\tTEMP_UNIT\t{cfg.tempUnit}",
             f"KV\tWEATHER_TEMP\t{clean(temp_val)}",

@@ -176,6 +176,9 @@
     $("cfg-timeFormat").value = cfg.timeFormat;
     $("cfg-powerMode").value = cfg.powerMode;
     $("cfg-idleSleepSeconds").value = cfg.idleSleepSeconds;
+    const br = cfg.dashboardBrightness ?? 8;
+    $("cfg-dashboardBrightness").value = br;
+    $("cfg-brightness-val").textContent = String(br);
     $("cfg-syncOnManualWake").checked = cfg.syncOnManualWake;
   }
 
@@ -443,6 +446,9 @@
     });
 
     $("cfg-showPhotoOverlay").addEventListener("change", syncOverlayToggleState);
+    $("cfg-dashboardBrightness").addEventListener("input", () => {
+      $("cfg-brightness-val").textContent = $("cfg-dashboardBrightness").value;
+    });
 
     // Create guest invite
     $("invite-form").addEventListener("submit", async (e) => {
@@ -504,6 +510,7 @@
         timeFormat: $("cfg-timeFormat").value,
         powerMode: $("cfg-powerMode").value,
         idleSleepSeconds: Number($("cfg-idleSleepSeconds").value),
+        dashboardBrightness: Number($("cfg-dashboardBrightness").value),
         syncOnManualWake: $("cfg-syncOnManualWake").checked,
       };
 

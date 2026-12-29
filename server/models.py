@@ -39,6 +39,7 @@ class FrameConfig(BaseModel):
     powerMode: Literal["deep-sleep", "tap-idle"] = "deep-sleep"
     syncOnManualWake: bool = True
     idleSleepSeconds: int = Field(default=45, ge=10, le=600)
+    dashboardBrightness: int = Field(default=8, ge=0, le=24)
     timeFormat: Literal["12h", "24h"] = "12h"
     tempUnit: Literal["F", "C"] = "F"
     weatherLocation: str = Field(default="New Haven, CT", min_length=1, max_length=120)
@@ -70,6 +71,7 @@ class ConfigPatch(BaseModel):
     powerMode: Optional[Literal["deep-sleep", "tap-idle"]] = None
     syncOnManualWake: Optional[bool] = None
     idleSleepSeconds: Optional[int] = Field(default=None, ge=10, le=600)
+    dashboardBrightness: Optional[int] = Field(default=None, ge=0, le=24)
     timeFormat: Optional[Literal["12h", "24h"]] = None
     tempUnit: Optional[Literal["F", "C"]] = None
     weatherLocation: Optional[str] = Field(default=None, min_length=1, max_length=120)

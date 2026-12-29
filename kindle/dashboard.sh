@@ -84,6 +84,7 @@ ORIENTATION="portrait"
 SHOW_PHOTO_OVERLAY=1
 SYNC_ON_MANUAL_WAKE=1
 IDLE_SLEEP_SECONDS=45
+DASHBOARD_BRIGHTNESS=8
 TIME_FORMAT="12h"
 TEMP_UNIT="F"
 WEATHER_TEMP=""
@@ -113,6 +114,7 @@ load_state() {
                 SHOW_PHOTO_OVERLAY) SHOW_PHOTO_OVERLAY="$f2" ;;
                 SYNC_ON_MANUAL_WAKE) SYNC_ON_MANUAL_WAKE="$f2" ;;
                 IDLE_SLEEP_SECONDS) IDLE_SLEEP_SECONDS="$f2" ;;
+                DASHBOARD_BRIGHTNESS) DASHBOARD_BRIGHTNESS="$f2" ;;
                 TIME_FORMAT) TIME_FORMAT="$f2" ;;
                 TEMP_UNIT) TEMP_UNIT="$f2" ;;
                 WEATHER_TEMP) WEATHER_TEMP="$f2" ;;
@@ -321,15 +323,19 @@ cleanup_and_return_to_photo() {
     # Refresh overlay/sync state (fast ~150ms when Wi-Fi is up) so newly posted or read notes appear immediately
     "$BASE_DIR/sync_and_render.sh" --sync-only || true
 
-    # Always return to Photo View before sleeping
+    # Always return to Photo View and turn frontlight off before sleeping
+    lipc-set-prop com.lab126.powerd flIntensity 0 2>/dev/null || true
     "$BASE_DIR/sync_and_render.sh" --render-current
     exit 0
 }
 
 trap cleanup_and_return_to_photo INT TERM
 
-# 1. Instant cached Dashboard render (~0.3s)
+# 1. Instant cached Dashboard render (~0.3s) + turn on manual-wake frontlight
 load_state
+if [ "${DASHBOARD_BRIGHTNESS:-8}" -gt 0 ] 2>/dev/null; then
+    lipc-set-prop com.lab126.powerd flIntensity "$DASHBOARD_BRIGHTNESS" 2>/dev/null || true
+fi
 if [ "$SYNC_ON_MANUAL_WAKE" = "1" ]; then
     SYNC_STATUS="Syncing"
 fi
